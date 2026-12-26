@@ -1,0 +1,8 @@
+node_modules/
+dist/
+core/target/
+release/
+/.build.lock/
+/.build-version-*/
+
+/oauth.registration.json

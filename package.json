@@ -1,0 +1,78 @@
+{
+  "name": "hajjaj-mail",
+  "version": "0.5.3",
+  "description": "A desktop workspace for mail, calendar, contacts and tasks",
+  "author": "Hajjaj Mail",
+  "main": "desktop/main.cjs",
+  "desktopName": "app.hajjaj.mail.desktop",
+  "private": true,
+  "scripts": {
+    "web": "vite --host 127.0.0.1",
+    "build": "node scripts/build.cjs web",
+    "core": "node scripts/build.cjs core",
+    "start": "node scripts/build.cjs start",
+    "package": "node scripts/build.cjs directory",
+    "preview": "vite preview --host 127.0.0.1",
+    "package:release": "node scripts/build.cjs release",
+    "package:appimage": "node scripts/build.cjs appimage"
+  },
+  "build": {
+    "appId": "app.hajjaj.mail",
+    "productName": "Hajjaj Mail",
+    "files": [
+      "dist/**/*",
+      "desktop/**/*",
+      "assets/*.png",
+      "scripts/appimage/LICENSE",
+      "!node_modules/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "core/target/release",
+        "to": "core",
+        "filter": [
+          "hajjaj-core",
+          "hajjaj-core.exe"
+        ]
+      }
+    ],
+    "linux": {
+      "icon": "assets/app.png",
+      "category": "Office",
+      "syncDesktopName": true
+    },
+    "appImage": {
+      "artifactName": "Hajjaj-Mail-${version}-${arch}.${ext}"
+    },
+    "mac": {
+      "icon": "assets/app.png"
+    },
+    "win": {
+      "icon": "assets/app.png"
+    },
+    "directories": {
+      "output": "release"
+    },
+    "afterPack": "scripts/package-oauth.cjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^6.0.0",
+    "@fontsource-variable/manrope": "^6.0.0",
+    "@tiptap/react": "^3.35.3",
+    "@tiptap/starter-kit": "^3.35.3",
+    "dompurify": "^3.5.2",
+    "ical.js": "^2.2.1",
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "proper-lockfile": "^4.1.2",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

@@ -1,0 +1,2092 @@
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Archive,
+  ArrowLeft,
+  Bell,
+  Check,
+  CalendarDays,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  CircleHelp,
+  ClipboardPlus,
+  Ellipsis,
+  Forward,
+  Inbox,
+  Mail,
+  MailOpen,
+  Paperclip,
+  PencilLine,
+  Plus,
+  RefreshCw,
+  Reply,
+  ReplyAll,
+  Search,
+  Settings,
+  Star,
+  Trash2,
+  X,
+} from "lucide-react";
+import "@fontsource-variable/inter";
+import "@fontsource-variable/manrope";
+import {
+  Account,
+  Collection,
+  dayKey,
+  davEndpoint,
+  davKind,
+  davKinds,
+  hasDav,
+  type DavKind,
+  describeError,
+  desktop,
+  Draft,
+  draftBlank,
+  Folder,
+  Item,
+  Mail as Message,
+  messageTime,
+  persist,
+  RemoteItem,
+  sampleItems,
+  sampleMail,
+  stored,
+} from "./data";
+import {
+  Avatar,
+  Composer,
+  Empty,
+  folderIcons,
+  Help,
+  ItemEditor,
+  mark,
+  mod,
+  Organizer,
+  primary,
+  Theme,
+  Tool,
+  View,
+} from "./components";
+import {
+  attendeeResponse,
+  guestAddresses,
+  invitationDraft,
+  invitationQueueId,
+  parseInvitation,
+  responseDraft,
+  type Invitation,
+  type Meeting,
+  type ResponseStatus,
+} from "./invitations";
+import { SettingsDialog } from "./settings";
+import { Outbox } from "./outbox";
+import { MailBody } from "./mail-body";
+import { collectionKey, useGoogleOrganizer } from "./google-organizer";
+import type { OutboxEntry } from "./data";
+import { calendarOccurrences, readItem, writeItem } from "./organizer";
+import "./style.css";
+
+type SavedDraft = { id: string; data: Draft; date: string };
+const canonical = [
+  "INBOX",
+  "Starred",
+  "Sent",
+  "Drafts",
+  "Outbox",
+  "Archive",
+  "Trash",
+] as const;
+const labels: Record<string, string> = {
+  INBOX: "Inbox",
+  Starred: "Starred",
+  Sent: "Sent",
+  Drafts: "Drafts",
+  Outbox: "Outbox",
+  Archive: "Archive",
+  Trash: "Trash",
+};
+const stylesFor = (name: string) =>
+  folderIcons[name as keyof typeof folderIcons] || Inbox;
+
+function App() {
+  const [theme, setTheme] = useState<Theme>(() => stored("theme", "system"));
+  const [accentColor, setAccentColor] = useState(() => {
+    const saved = stored("accentColor", "");
+    return /^#[0-9a-f]{6}$/i.test(saved) ? saved : "";
+  });
+  const [notifications, setNotifications] = useState(() =>
+    stored("notifications", true),
+  );
+  const [trustedImageSenders, setTrustedImageSenders] = useState(() =>
+    stored<string[]>("trustedImageSenders", []),
+  );
+  function updateTrustedImageSenders(next: string[]) {
+    persist("trustedImageSenders", next);
+    setTrustedImageSenders(next);
+  }
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [mail, setMail] = useState<Record<string, Message[]>>({});
+  const [demo, setDemo] = useState(() => stored("demo", sampleMail));
+  const [demoEnabled, setDemoEnabled] = useState(() =>
+    stored("demoEnabled", true),
+  );
+  const [folders, setFolders] = useState<Record<string, Folder[]>>({});
+  const [view, setView] = useState<View>("mail");
+  const [folder, setFolder] = useState("INBOX");
+  const [accountId, setAccountId] = useState("");
+  const [filter, setFilter] = useState("All messages");
+  const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [narrowReader, setNarrowReader] = useState(false);
+  const [drafts, setDrafts] = useState<SavedDraft[]>(() =>
+    stored("drafts", []),
+  );
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [sendError, setSendError] = useState("");
+  const [outbox, setOutbox] = useState<OutboxEntry[]>([]);
+  useEffect(() => {
+    if (!desktop) return;
+    const update = (saved?: boolean) => {
+      if (saved !== undefined)
+        feedback(
+          saved
+            ? "Message sent"
+            : "Message sent. The server did not save a Sent copy.",
+        );
+      void desktop!
+        .outbox()
+        .then(setOutbox)
+        .catch((reason) => feedback(describeError(reason)));
+    };
+    update();
+    const stop = desktop.onOutbox(update);
+    const timer = window.setInterval(update, 5000);
+    return () => {
+      stop();
+      window.clearInterval(timer);
+    };
+  }, []);
+  const [draftId, setDraftId] = useState("");
+  const [dialog, setDialog] = useState<
+    "settings" | "add-account" | "help" | null
+  >(null);
+  const [responding, setResponding] = useState(false);
+  const [editItem, setEditItem] = useState<Item | null>(null);
+  const [localItems, setLocalItems] = useState(() =>
+    stored<Item[]>("items", sampleItems),
+  );
+  const [remoteItems, setRemoteItems] = useState(() =>
+    stored<Item[]>("remoteItems", []),
+  );
+  const [collections, setCollections] = useState(() =>
+    stored<Collection[]>("collections", []),
+  );
+  const [calendarMonth, setCalendarMonth] = useState(() => new Date());
+  const [ignoredCalendars, setIgnoredCalendars] = useState(() =>
+    stored<string[]>("ignoredCalendars", []),
+  );
+  const google = useGoogleOrganizer(accounts, calendarMonth, ignoredCalendars);
+  const allCollections = [...collections, ...google.collections].filter(
+    (collection) =>
+      accounts.some((account) => account.id === collection.accountId),
+  );
+  const ignored = (collection: Collection) =>
+    ignoredCalendars.includes(collectionKey(collection));
+  const setCalendarVisible = (collection: Collection, visible: boolean) => {
+    const key = collectionKey(collection);
+    const next = visible
+      ? ignoredCalendars.filter((value) => value !== key)
+      : [...new Set([...ignoredCalendars, key])];
+    setIgnoredCalendars(next);
+    persist("ignoredCalendars", next);
+    if (visible && !collection.googleId) void syncDav(next);
+  };
+  const [syncing, setSyncing] = useState(false);
+  const [davSyncing, setDavSyncing] = useState(false);
+  const davSyncQueue = useRef(Promise.resolve());
+  const [busy, setBusy] = useState(false);
+  const [toast, setToast] = useState("");
+  const [status, setStatus] = useState("");
+  const [more, setMore] = useState(false);
+  const search = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const mailSyncLock = useRef(false);
+  const initializedInboxes = useRef(new Map<string, Set<string>>());
+  const downloadLimits = useRef(new Map<string, number>());
+  const pendingMessages = useRef(new Set<string>());
+  const allItems = useMemo(
+    () => [
+      ...localItems.filter(
+        (item) =>
+          !item.meeting?.cancelled &&
+          !item.meeting?.hidden &&
+          item.meeting?.response !== "DECLINED" &&
+          (demoEnabled ||
+            !["event-1", "task-1", "task-2", "contact-1", "contact-2"].includes(
+              item.id,
+            )),
+      ),
+      ...[...remoteItems, ...google.items].filter(
+        (item) =>
+          !item.hidden &&
+          !!item.collection &&
+          accounts.some(
+            (account) => account.id === item.collection?.accountId,
+          ) &&
+          !(
+            item.kind === "calendar" &&
+            ignoredCalendars.includes(collectionKey(item.collection))
+          ),
+      ),
+    ],
+    [
+      localItems,
+      remoteItems,
+      google.items,
+      accounts,
+      demoEnabled,
+      ignoredCalendars,
+    ],
+  );
+  const showDemo = demoEnabled && accounts.length === 0;
+  const activeAccounts = useMemo(
+    () => accounts.filter((a) => !accountId || a.id === accountId),
+    [accounts, accountId],
+  );
+  const key = (id: string, name: string) => `${id}\n${name}`;
+  const actualFolder = (account: Account, name: string) => {
+    if (name === "INBOX" || name === "Starred") return "INBOX";
+    if (name === "Sent" && account.sentFolder) return account.sentFolder;
+    return (
+      folders[account.id]?.find((f) =>
+        f.attributes.some(
+          (a) => a.toLowerCase().replace(/^\\/, "") === name.toLowerCase(),
+        ),
+      )?.name ||
+      folders[account.id]?.find(
+        (f) =>
+          f.name.toLowerCase() === name.toLowerCase() ||
+          f.name.toLowerCase().endsWith("/" + name.toLowerCase()),
+      )?.name ||
+      (!canonical.includes(name as (typeof canonical)[number]) ? name : "")
+    );
+  };
+  const unread = showDemo
+    ? demo.filter((m) => m.folder === "INBOX" && !m.read).length
+    : accounts.reduce(
+        (sum, a) =>
+          sum + (mail[key(a.id, "INBOX")] || []).filter((m) => !m.read).length,
+        0,
+      );
+  const base = useMemo(() => {
+    if (folder === "Drafts")
+      return drafts.map(({ id, data, date }): Message => ({
+        id,
+        date,
+        folder: "Drafts",
+        from: data.to || "Draft",
+        address: data.to,
+        subject: data.subject || "(No subject)",
+        body: data.body,
+        preview: data.body,
+        read: true,
+        starred: false,
+        files: data.files.map((f) => f.name),
+      }));
+    if (showDemo)
+      return demo.filter((m) =>
+        folder === "Starred"
+          ? m.starred && m.folder !== "Trash"
+          : m.folder === folder,
+      );
+    if (folder === "Starred")
+      return Object.values(mail)
+        .flat()
+        .filter(
+          (m) => m.starred && activeAccounts.some((a) => a.id === m.accountId),
+        );
+    return activeAccounts.flatMap(
+      (a) => mail[key(a.id, actualFolder(a, folder))] || [],
+    );
+  }, [folder, drafts, showDemo, demo, mail, activeAccounts, folders]);
+  const visible = useMemo(() => {
+    const needle = deferredQuery.toLowerCase().trim();
+    return base
+      .filter(
+        (m) =>
+          (filter !== "Unread" || !m.read) &&
+          (!needle ||
+            `${m.subject} ${m.from} ${m.address} ${m.body}`
+              .toLowerCase()
+              .includes(needle)),
+      )
+      .sort((a, b) => b.date.localeCompare(a.date));
+  }, [base, deferredQuery, filter]);
+  const [page, setPage] = useState(0);
+  const maxPage = Math.max(0, Math.ceil(visible.length / 50) - 1);
+  const currentPage = Math.min(page, maxPage);
+  const rows = visible.slice(currentPage * 50, currentPage * 50 + 50);
+  const message = selected
+    ? (base.find((item) => item.id === selected) ?? null)
+    : (rows[0] ?? null);
+  const isSample = message?.id === "sample-1";
+  const invitation = useMemo(
+    () => parseInvitation(message?.calendar),
+    [message?.calendar],
+  );
+  const inviteAccount = accounts.find(
+    (account) => account.id === message?.accountId,
+  );
+  const inviteForMe =
+    !!inviteAccount &&
+    invitation?.attendees.some(
+      (attendee) => attendee.email === inviteAccount.email.toLowerCase(),
+    );
+  const recorded =
+    invitation &&
+    localItems.find(
+      (item) =>
+        item.meeting?.uid === invitation.uid &&
+        item.meeting.organizer === invitation.organizer &&
+        item.meeting.accountId === inviteAccount?.id,
+    )?.meeting;
+
+  function feedback(value: string) {
+    setToast(value);
+  }
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(""), 4800);
+    return () => clearTimeout(timer);
+  }, [toast]);
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    persist("theme", theme);
+    void desktop?.theme(theme).catch(() => {});
+  }, [theme]);
+  useEffect(() => {
+    const root = document.documentElement;
+    root.toggleAttribute("data-custom-accent", Boolean(accentColor));
+    if (accentColor) root.style.setProperty("--custom-accent", accentColor);
+    else root.style.removeProperty("--custom-accent");
+    persist("accentColor", accentColor);
+  }, [accentColor]);
+  useEffect(() => {
+    persist("notifications", notifications);
+  }, [notifications]);
+  useEffect(() => {
+    persist("demo", demo);
+  }, [demo]);
+  useEffect(() => {
+    persist("demoEnabled", demoEnabled);
+  }, [demoEnabled]);
+  useEffect(() => {
+    persist("items", localItems);
+  }, [localItems]);
+  useEffect(() => {
+    try {
+      persist("remoteItems", remoteItems);
+      persist("collections", collections);
+    } catch {
+      feedback("The offline organizer cache is full.");
+    }
+  }, [remoteItems, collections]);
+  useEffect(() => {
+    try {
+      persist("drafts", drafts);
+    } catch {
+      feedback(
+        "Storage is full. This draft is available until you close the app.",
+      );
+    }
+  }, [drafts]);
+  useEffect(() => {
+    void desktop?.unread(showDemo ? 0 : unread).catch(() => {});
+  }, [showDemo, unread]);
+  useEffect(() => {
+    void desktop
+      ?.accounts()
+      .then(setAccounts)
+      .catch((reason) => feedback(describeError(reason)));
+  }, []);
+  useEffect(() => {
+    if (!notifications || !desktop) return;
+    function remind() {
+      const sent = stored<Record<string, string>>("reminders", {});
+      const now = new Date();
+      const today = dayKey(now);
+      const due = [
+        ...allItems.filter((item) => item.kind === "tasks"),
+        ...calendarOccurrences(allItems, today, today),
+      ];
+      for (const item of due) {
+        if (
+          item.kind === "contacts" ||
+          item.done ||
+          !item.date ||
+          sent[item.id] === item.date
+        )
+          continue;
+        if (
+          item.date.slice(0, 10) !== dayKey(now) ||
+          (item.date.includes("T") &&
+            new Date(item.date).getTime() > now.getTime())
+        )
+          continue;
+        if (["event-1", "task-1"].includes(item.id)) continue;
+        sent[item.id] = item.date;
+        void desktop
+          ?.notify(
+            item.kind === "tasks" ? "Task due" : "Calendar reminder",
+            item.title,
+          )
+          .catch(() => {});
+      }
+      persist("reminders", sent);
+    }
+    remind();
+    const interval = setInterval(remind, 30_000);
+    return () => clearInterval(interval);
+  }, [allItems, notifications]);
+
+  async function refreshFolder(
+    account: Account,
+    name: string,
+    announce: boolean,
+  ) {
+    if (!desktop || !name) return;
+    const cacheKey = key(account.id, name);
+    const cached = await desktop.core<Message[]>("cache", account.id, {
+      folder: name,
+    });
+    setMail((current) => ({
+      ...current,
+      [cacheKey]: cached.map((m) => ({ ...m, accountId: account.id })),
+    }));
+    const refreshed = await desktop.core<Message[]>("sync", account.id, {
+      folder: name,
+      limit: downloadLimits.current.get(cacheKey),
+    });
+    setMail((current) => ({
+      ...current,
+      [cacheKey]: refreshed.map((m) => ({ ...m, accountId: account.id })),
+    }));
+    if (name === "INBOX") {
+      const previous = initializedInboxes.current.get(account.id);
+      const newUnread = previous
+        ? refreshed.filter((m) => !m.read && !previous.has(m.id))
+        : [];
+      initializedInboxes.current.set(
+        account.id,
+        new Set(refreshed.map((m) => m.id)),
+      );
+      if (announce && notifications && newUnread.length)
+        void desktop
+          .notify(
+            newUnread.length === 1
+              ? "New mail"
+              : `${newUnread.length} new messages`,
+            newUnread.length === 1
+              ? `${newUnread[0].from}: ${newUnread[0].subject}`
+              : account.email,
+          )
+          .catch(() => {});
+    }
+  }
+
+  async function sync(manual = false) {
+    if (!desktop || !accounts.length) {
+      if (manual) feedback("Connect an account to sync mail");
+      return;
+    }
+    if (mailSyncLock.current) return;
+    mailSyncLock.current = true;
+    setSyncing(true);
+    try {
+      const results = await Promise.allSettled(
+        accounts.map(async (account) => {
+          await refreshFolder(account, "INBOX", true);
+          if (manual || !folders[account.id]) {
+            const remote = await desktop!.core<Folder[]>("folders", account.id);
+            setFolders((current) => ({ ...current, [account.id]: remote }));
+          }
+          const name = actualFolder(account, folder);
+          if (
+            name &&
+            name !== "INBOX" &&
+            folder !== "Drafts" &&
+            activeAccounts.includes(account)
+          )
+            await refreshFolder(account, name, false);
+        }),
+      );
+      const failure = results.find((result) => result.status === "rejected");
+      setStatus(failure ? describeError(failure.reason) : "");
+      if (manual)
+        feedback(
+          failure ? describeError(failure.reason) : "Mail is up to date",
+        );
+    } finally {
+      mailSyncLock.current = false;
+      setSyncing(false);
+    }
+  }
+  useEffect(() => {
+    if (!accounts.length) return;
+    void sync();
+    const interval = setInterval(() => void sync(), 60_000);
+    return () => clearInterval(interval);
+  }, [accounts, notifications]);
+  useEffect(() => {
+    if (folder === "INBOX" || folder === "Starred" || folder === "Drafts")
+      return;
+    for (const account of activeAccounts) {
+      const name = actualFolder(account, folder);
+      if (name)
+        void refreshFolder(account, name, false).catch((reason) =>
+          setStatus(describeError(reason)),
+        );
+    }
+  }, [folder, activeAccounts, folders]);
+
+  async function loadOlder() {
+    if (syncing || showDemo) return;
+    for (const account of activeAccounts) {
+      const name = actualFolder(account, folder);
+      if (!name) continue;
+      const tag = key(account.id, name);
+      downloadLimits.current.set(
+        tag,
+        Math.min(500, (downloadLimits.current.get(tag) || 100) + 100),
+      );
+    }
+    await sync(true);
+  }
+
+  async function syncOrganizer() {
+    const service = view === "mail" ? undefined : view;
+    const hasGoogle = accounts.some(
+      (account) => service && account.googleServices?.[service],
+    );
+    if (hasGoogle) {
+      await Promise.all([
+        google.sync(service),
+        ...(accounts.some(hasDav) ? [syncDav()] : []),
+      ]);
+      return;
+    }
+    if (
+      !accounts.some(hasDav) &&
+      accounts.some((account) => account.provider === "gmail")
+    ) {
+      feedback(
+        "Reconnect Gmail in Settings to grant access to this Google service.",
+      );
+      return;
+    }
+    await syncDav();
+  }
+
+  function syncDav(
+    ignoredKeys = ignoredCalendars,
+    targets = accounts,
+    report = true,
+  ) {
+    const bridge = desktop;
+    const requests = targets.flatMap((account) => {
+      const endpoints = new Map<string, DavKind[]>();
+      for (const kind of davKinds) {
+        const url = davEndpoint(account, kind);
+        if (url) endpoints.set(url, [...(endpoints.get(url) ?? []), kind]);
+      }
+      return Array.from(endpoints.values(), (kinds) => ({ account, kinds }));
+    });
+    if (!bridge || !requests.length) {
+      if (report) feedback("Add a DAV URL in account settings");
+      return Promise.resolve();
+    }
+    const work = davSyncQueue.current.then(async () => {
+      setDavSyncing(true);
+      try {
+        const results = await Promise.allSettled(
+          requests.map(async ({ account, kinds }) => {
+            const available = (
+              await bridge.core<Omit<Collection, "accountId">[]>(
+                "dav_list",
+                account.id,
+                {
+                  davKind: kinds[0],
+                },
+              )
+            )
+              .filter((collection) => kinds.includes(davKind(collection.kind)))
+              .map((collection) => ({ ...collection, accountId: account.id }));
+            const fetched = (
+              await Promise.all(
+                available
+                  .filter(
+                    (collection) =>
+                      collection.kind !== "calendar" ||
+                      !ignoredKeys.includes(collectionKey(collection)),
+                  )
+                  .map(async (collection) =>
+                    (
+                      await bridge.core<RemoteItem[]>("dav_read", account.id, {
+                        collection: collection.url,
+                        davKind: davKind(collection.kind),
+                      })
+                    )
+                      .map((item) => readItem(item, collection))
+                      .filter((item): item is Item => !!item),
+                  ),
+              )
+            ).flat();
+            const sameEndpoint = (collection?: Collection) =>
+              collection?.accountId === account.id &&
+              kinds.includes(davKind(collection.kind));
+            setCollections((current) => [
+              ...current.filter((collection) => !sameEndpoint(collection)),
+              ...available,
+            ]);
+            setRemoteItems((current) => [
+              ...current.filter((item) => !sameEndpoint(item.collection)),
+              ...fetched,
+            ]);
+            return available.length;
+          }),
+        );
+        if (report) {
+          const failed = results.find((result) => result.status === "rejected");
+          feedback(
+            failed
+              ? describeError(failed.reason)
+              : results.some(
+                    (result) =>
+                      result.status === "fulfilled" && result.value > 0,
+                  )
+                ? "Collections are up to date"
+                : "No calendars or address books were found",
+          );
+        }
+      } finally {
+        setDavSyncing(false);
+      }
+    });
+    davSyncQueue.current = work.catch(() => {});
+    return work;
+  }
+  function addItem(date?: string, source?: Message) {
+    const kind = source ? "tasks" : view === "mail" ? "tasks" : view;
+    setEditItem({
+      id: crypto.randomUUID(),
+      kind,
+      title: source ? `Follow up: ${source.subject}` : "",
+      email: "",
+      end: "",
+      date: date ? date + "T09:00" : "",
+      detail: source ? `From ${source.from}\n${source.preview}` : "",
+      location: "",
+      done: false,
+    });
+    setMore(false);
+  }
+  async function scheduleEvent(item: Item, previous?: Item, cancel = false) {
+    const prior = previous?.meeting;
+    const guests = cancel ? [] : guestAddresses(item.guests || "");
+    if (!guests.length && !prior?.attendees.length) return item;
+    if (item.collection)
+      throw new Error("Save this event on this device to email invitations.");
+    if (!desktop || !item.date)
+      throw new Error("A sending account and event start are required.");
+    const sender = accounts.find(
+      (account) =>
+        account.id ===
+        (prior?.accountId || item.meetingAccount || accounts[0]?.id),
+    );
+    if (!sender) throw new Error("The event’s sending account is unavailable.");
+    const organizer = sender.email.toLowerCase();
+    const attendees = guests.filter((guest) => guest !== organizer);
+    if (!attendees.length && guests.length && !prior?.attendees.length)
+      throw new Error("Add a guest other than the organizing account.");
+    const changed =
+      !previous ||
+      ["title", "date", "end", "location", "detail", "repeat"].some(
+        (key) => item[key as keyof Item] !== previous[key as keyof Item],
+      ) ||
+      attendees.length !== prior?.attendees.length ||
+      attendees.some((guest) => !prior?.attendees.includes(guest));
+    if (!cancel && !changed) return { ...item, meeting: prior };
+    const meeting: Meeting = {
+      uid: prior?.uid || item.id,
+      organizer,
+      attendees,
+      accountId: sender.id,
+      sequence: prior ? prior.sequence + 1 : 0,
+      stamp: Date.now(),
+    };
+    const removed = (prior?.attendees || []).filter(
+      (guest) => !attendees.includes(guest),
+    );
+    const entries: { id: string; draft: Draft }[] = [];
+    if (attendees.length)
+      entries.push({
+        id: await invitationQueueId("request", meeting.uid, meeting.sequence),
+        draft: invitationDraft(item, meeting, "REQUEST", attendees),
+      });
+    if (removed.length)
+      entries.push({
+        id: await invitationQueueId("cancel", meeting.uid, meeting.sequence),
+        draft: invitationDraft(previous || item, meeting, "CANCEL", removed),
+      });
+    if (entries.length) {
+      await desktop.queueBatch(sender.id, entries);
+      feedback(
+        cancel ? "Cancellation queued" : "Calendar mail queued in Outbox",
+      );
+    }
+    return { ...item, meeting };
+  }
+
+  async function handleInvitation(
+    invite: Invitation,
+    message: Message,
+    status?: ResponseStatus,
+  ) {
+    if (responding) return;
+    const account = accounts.find((value) => value.id === message.accountId);
+    if (!account || !desktop) return;
+    const email = account.email.toLowerCase();
+    const sender = message.address.trim().toLowerCase();
+    const existing = localItems.find(
+      (item) =>
+        item.meeting?.uid === invite.uid &&
+        item.meeting.organizer === invite.organizer &&
+        item.meeting.accountId === account.id,
+    );
+    setResponding(true);
+    try {
+      if (invite.method === "REPLY") {
+        const response = attendeeResponse(invite, sender);
+        if (
+          !existing ||
+          !existing.meeting ||
+          existing.meeting.original ||
+          !response ||
+          !existing.meeting.attendees.includes(sender) ||
+          invite.sequence !== existing.meeting.sequence
+        ) {
+          throw new Error(
+            "This reply does not match the current event and guest list.",
+          );
+        }
+        setLocalItems((items) =>
+          items.map((item) =>
+            item.id === existing.id && item.meeting
+              ? {
+                  ...item,
+                  meeting: {
+                    ...item.meeting,
+                    responses: {
+                      ...item.meeting.responses,
+                      [sender]: response,
+                    },
+                  },
+                }
+              : item,
+          ),
+        );
+        feedback("Guest response recorded");
+        return;
+      }
+      if (
+        sender !== invite.organizer ||
+        !invite.attendees.some((attendee) => attendee.email === email)
+      ) {
+        throw new Error(
+          "The sender or attendee does not match this invitation.",
+        );
+      }
+      const old = existing?.meeting;
+      if (
+        old &&
+        (invite.sequence < old.sequence ||
+          (invite.sequence === old.sequence &&
+            (invite.stamp < old.stamp ||
+              (old.cancelled && invite.method === "REQUEST"))))
+      ) {
+        throw new Error(
+          "A newer update for this event is already on your calendar.",
+        );
+      }
+      if (invite.method === "REQUEST") {
+        if (!status || !invite.date)
+          throw new Error("This invitation is missing its start time.");
+        if (
+          !old?.hidden &&
+          old?.response === status &&
+          old.sequence === invite.sequence &&
+          old.stamp === invite.stamp
+        )
+          return;
+        const id = await invitationQueueId(
+          "reply",
+          invite.uid,
+          invite.sequence,
+          invite.stamp,
+          email,
+          status,
+          (old?.responseVersion || 0) + 1,
+        );
+        await desktop.queue(
+          id,
+          account.id,
+          responseDraft(invite, email, status),
+        );
+      }
+      const meeting: Meeting = {
+        uid: invite.uid,
+        organizer: invite.organizer,
+        attendees: invite.attendees.map((attendee) => attendee.email),
+        sequence: invite.sequence,
+        stamp: invite.stamp,
+        accountId: account.id,
+        response: status,
+        cancelled: invite.method === "CANCEL",
+        original: invite.raw,
+        responseVersion: (old?.responseVersion || 0) + 1,
+      };
+      const item: Item = {
+        id: existing?.id || crypto.randomUUID(),
+        kind: "calendar",
+        title: invite.title,
+        date: invite.date || existing?.date || "",
+        end: invite.end,
+        detail: invite.detail,
+        location: invite.location,
+        repeat: invite.repeat,
+        done: false,
+        email: "",
+        meeting,
+      };
+      setLocalItems((items) => [
+        ...items.filter((value) => value.id !== item.id),
+        item,
+      ]);
+      feedback(
+        invite.method === "CANCEL"
+          ? "Cancellation applied"
+          : "Calendar response queued",
+      );
+    } catch (reason) {
+      feedback(describeError(reason));
+    } finally {
+      setResponding(false);
+    }
+  }
+
+  async function saveItem(item: Item) {
+    if (!item.title.trim()) throw new Error("Enter a title.");
+    if (
+      item.kind === "calendar" &&
+      item.collection &&
+      (item.guests?.trim() || item.meeting)
+    ) {
+      throw new Error("Save invited events on this device.");
+    }
+    if (!item.collection) {
+      if (item.kind === "calendar") {
+        if (item.meeting?.original)
+          throw new Error("Respond to this event from its invitation email.");
+        item = await scheduleEvent(
+          item,
+          localItems.find((value) => value.id === item.id),
+        );
+      }
+      setLocalItems((current) => [
+        ...current.filter((value) => value.id !== item.id),
+        item,
+      ]);
+      return;
+    }
+    if (!desktop) throw new Error("Open the desktop app to sync this item.");
+    if (item.collection.googleId) {
+      await google.save(item);
+      return;
+    }
+    const data = writeItem(item);
+    const collection = item.collection;
+    const target =
+      item.resource?.url ??
+      new URL(
+        `${item.id}.${item.kind === "contacts" ? "vcf" : "ics"}`,
+        collection.url.endsWith("/") ? collection.url : collection.url + "/",
+      ).href;
+    const response = await desktop.core<{ url: string; etag: string }>(
+      "dav_write",
+      collection.accountId,
+      {
+        resource: target,
+        davKind: davKind(collection.kind),
+        etag: item.resource?.etag,
+        data,
+        contentType:
+          item.kind === "contacts"
+            ? "text/vcard; charset=utf-8"
+            : "text/calendar; charset=utf-8",
+      },
+    );
+    setRemoteItems((current) => [
+      ...current.filter((value) => value.id !== item.id),
+      { ...item, id: response.url, resource: { ...response, data } },
+    ]);
+    if (!response.etag) void syncDav();
+  }
+  async function removeItem(item: Item) {
+    if (item.collection?.googleId) {
+      await google.remove(item);
+      return;
+    }
+    if (item.meeting?.original) {
+      setLocalItems((items) =>
+        items.map((value) =>
+          value.id === item.id
+            ? { ...item, meeting: { ...item.meeting!, hidden: true } }
+            : value,
+        ),
+      );
+      return;
+    }
+    if (item.meeting?.attendees.length) await scheduleEvent(item, item, true);
+    if (item.collection && item.resource) {
+      if (!desktop)
+        throw new Error("Open the desktop app to delete this item.");
+      await desktop.core("dav_delete", item.collection.accountId, {
+        resource: item.resource.url,
+        davKind: davKind(item.collection.kind),
+        etag: item.resource.etag,
+      });
+      setRemoteItems((current) =>
+        current.filter((value) => value.id !== item.id),
+      );
+    } else
+      setLocalItems((current) =>
+        current.filter((value) => value.id !== item.id),
+      );
+  }
+
+  function switchFolder(name: string) {
+    setFolder(name);
+    setSelected(null);
+    setPage(0);
+    setNarrowReader(false);
+    setView("mail");
+    setFilter("All messages");
+    setQuery("");
+    setMore(false);
+  }
+  function switchView(next: View) {
+    setView(next);
+    setQuery("");
+    setNarrowReader(false);
+    setMore(false);
+  }
+  function mutateMessage(
+    item: Message,
+    update: (m: Message) => Message | null,
+  ) {
+    const transform = (current: Message[]) =>
+      current.flatMap((value) => {
+        if (value.id !== item.id) return [value];
+        const changed = update(value);
+        return changed ? [changed] : [];
+      });
+    if (!item.accountId) setDemo(transform);
+    else
+      setMail((current) => {
+        const tag = key(item.accountId!, item.folder);
+        return { ...current, [tag]: transform(current[tag] || []) };
+      });
+  }
+  async function flag(item: Message, field: "read" | "starred") {
+    if (pendingMessages.current.has(item.id) || item.folder === "Drafts")
+      return;
+    pendingMessages.current.add(item.id);
+    mutateMessage(item, (m) => ({ ...m, [field]: !item[field] }));
+    try {
+      if (item.accountId && desktop) {
+        const result = await desktop.core<{ queued: boolean }>(
+          "flag",
+          item.accountId,
+          {
+            folder: item.folder,
+            uid: item.uid,
+            flag: field,
+            enabled: !item[field],
+          },
+        );
+        if (result.queued)
+          feedback("Change saved. It will sync when the server is reachable.");
+      }
+    } catch (reason) {
+      mutateMessage(item, (m) => ({ ...m, [field]: item[field] }));
+      feedback(describeError(reason));
+    } finally {
+      pendingMessages.current.delete(item.id);
+    }
+  }
+  async function move(item: Message, destination: string) {
+    if (pendingMessages.current.has(item.id) || item.folder === "Drafts")
+      return;
+    if (!item.accountId) {
+      mutateMessage(item, (m) => ({ ...m, folder: destination }));
+      setSelected(null);
+      setNarrowReader(false);
+      feedback(`Moved to ${destination}`);
+      return;
+    }
+    const account = accounts.find((a) => a.id === item.accountId);
+    const target = account && actualFolder(account, destination);
+    if (!target || !desktop) {
+      feedback(
+        `No ${destination.toLowerCase()} folder was found on this account`,
+      );
+      return;
+    }
+    if (target === item.folder) return;
+    pendingMessages.current.add(item.id);
+    try {
+      await desktop.core("move", item.accountId, {
+        folder: item.folder,
+        uid: item.uid,
+        destination: target,
+      });
+      mutateMessage(item, () => null);
+      setSelected(null);
+      setNarrowReader(false);
+      feedback(`Moved to ${destination}`);
+    } catch (reason) {
+      feedback(describeError(reason));
+    } finally {
+      pendingMessages.current.delete(item.id);
+    }
+  }
+  async function expandMessage(item: Message) {
+    if (!item.accountId || !desktop) return;
+    try {
+      const full = await desktop.core<{
+        body: string;
+        html?: string | null;
+        files: string[];
+        calendar?: string;
+      }>("attachment", item.accountId, { folder: item.folder, uid: item.uid });
+      mutateMessage(item, (m) => ({ ...m, ...full, truncated: false }));
+    } catch (reason) {
+      feedback(describeError(reason));
+    }
+  }
+  function openMessage(item: Message) {
+    if (item.folder === "Drafts") {
+      const saved = drafts.find((value) => value.id === item.id);
+      if (saved) {
+        setSendError("");
+        setDraft(saved.data);
+        setDraftId(saved.id);
+      }
+      return;
+    }
+    setSelected(item.id);
+    setNarrowReader(true);
+    setMore(false);
+    if (!item.read) void flag(item, "read");
+  }
+  function openComposer(data: Partial<Draft> = {}) {
+    setSendError("");
+    setDraft({
+      ...draftBlank,
+      accountId: accountId || accounts[0]?.id,
+      ...data,
+    });
+    setDraftId(crypto.randomUUID());
+    setMore(false);
+  }
+  function reply(item: Message, mode: "reply" | "all" | "forward") {
+    const prefix = mode === "forward" ? "Fwd:" : "Re:";
+    const sender = item.replyTo?.join(", ") || item.address;
+    const own = new Set(
+      [
+        ...accounts.map((account) => account.email),
+        sender,
+        ...(item.replyTo || []),
+      ].map((address) => address.toLowerCase()),
+    );
+    const cc =
+      mode === "all"
+        ? [...new Set([...(item.to || []), ...(item.cc || [])])]
+            .filter((address) => !own.has(address.toLowerCase()))
+            .join(", ")
+        : "";
+    openComposer({
+      accountId: item.accountId,
+      to: mode === "forward" ? "" : sender,
+      cc,
+      inReplyTo: mode === "forward" ? undefined : item.messageId,
+      references:
+        mode !== "forward" && item.messageId
+          ? [...(item.references || []), item.messageId]
+          : undefined,
+      subject: item.subject.toLowerCase().startsWith(prefix.toLowerCase())
+        ? item.subject
+        : `${prefix} ${item.subject}`,
+      body: `\n\n${item.from} wrote:\n${item.body
+        .split("\n")
+        .map((line) => "> " + line)
+        .join("\n")}`,
+    });
+  }
+  function saveDraft(announce: boolean) {
+    if (!draft || busy) return;
+    if (
+      draft.to ||
+      draft.cc ||
+      draft.bcc ||
+      draft.subject ||
+      draft.body ||
+      draft.files.length
+    ) {
+      setDrafts((current) => [
+        ...current.filter((item) => item.id !== draftId),
+        { id: draftId, data: draft, date: new Date().toISOString() },
+      ]);
+      if (announce) feedback("Draft saved");
+    }
+    setDraft(null);
+  }
+  async function send() {
+    if (!draft || busy) return;
+    setSendError("");
+    if (!draft.to.trim()) {
+      setSendError("Enter a recipient.");
+      return;
+    }
+    const sender = draft.accountId || accounts[0]?.id;
+    if (!sender || !desktop) {
+      if (!showDemo) {
+        setSendError("Connect an account to send mail.");
+        return;
+      }
+      setDemo((current) => [
+        {
+          id: crypto.randomUUID(),
+          folder: "Sent",
+          from: draft.to,
+          address: draft.to,
+          subject: draft.subject || "(No subject)",
+          date: new Date().toISOString(),
+          body: draft.body,
+          preview: draft.body,
+          read: true,
+          starred: false,
+          files: draft.files.map((f) => f.name),
+        },
+        ...current,
+      ]);
+      feedback("Saved in sample Sent folder");
+    } else {
+      setBusy(true);
+      try {
+        await desktop.queue(draftId, sender, draft);
+        feedback("Message queued in Outbox");
+      } catch (reason) {
+        setSendError(describeError(reason));
+        return;
+      } finally {
+        setBusy(false);
+      }
+    }
+    setDrafts((current) => current.filter((item) => item.id !== draftId));
+    setDraft(null);
+  }
+
+  useEffect(
+    () =>
+      desktop?.onAction((action) => {
+        if (action === "compose") {
+          if (!draft) openComposer();
+        } else if (action === "sync") void sync(true);
+      }),
+    [draft, accounts, folder, folders],
+  );
+  useEffect(() => {
+    const focus = (event: KeyboardEvent) => {
+      const modifier = event.metaKey || event.ctrlKey;
+      const pressed = event.key.toLowerCase();
+      const typing =
+        event.target instanceof HTMLElement &&
+        (["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName) ||
+          event.target.isContentEditable);
+      if (event.defaultPrevented || event.isComposing || event.altKey) return;
+      if (draft && modifier && pressed === "enter") {
+        event.preventDefault();
+        void send();
+        return;
+      }
+      if (dialog || editItem || draft) return;
+      if (modifier && pressed === "k") {
+        event.preventDefault();
+        search.current?.focus();
+        search.current?.select();
+        return;
+      }
+      if (modifier && pressed === "n") {
+        event.preventDefault();
+        if (view === "mail") openComposer();
+        else addItem(view === "calendar" ? dayKey() : undefined);
+        return;
+      }
+      if (modifier && /^[1-4]$/.test(pressed)) {
+        event.preventDefault();
+        switchView(primary[Number(pressed) - 1].id);
+        return;
+      }
+      if (modifier && pressed === ",") {
+        event.preventDefault();
+        setDialog("settings");
+        return;
+      }
+      if (modifier && event.shiftKey && pressed === "r") {
+        event.preventDefault();
+        void (view === "mail" ? sync(true) : syncOrganizer());
+        return;
+      }
+      if (pressed === "escape") {
+        if (query) {
+          setQuery("");
+          search.current?.blur();
+        } else if (more) setMore(false);
+        else setNarrowReader(false);
+        return;
+      }
+      if (
+        typing ||
+        modifier ||
+        (event.target instanceof HTMLButtonElement && pressed === "enter")
+      )
+        return;
+      if (pressed === "?") {
+        event.preventDefault();
+        setDialog("help");
+        return;
+      }
+      if (view !== "mail" || folder === "Outbox") return;
+      const index = visible.findIndex((m) => m.id === message?.id);
+      if (
+        ["j", "k", "arrowdown", "arrowup"].includes(pressed) &&
+        visible.length
+      ) {
+        event.preventDefault();
+        const next = Math.max(
+          0,
+          Math.min(
+            visible.length - 1,
+            index + (["j", "arrowdown"].includes(pressed) ? 1 : -1),
+          ),
+        );
+        setSelected(visible[next].id);
+        setPage(Math.floor(next / 50));
+        requestAnimationFrame(() =>
+          list.current
+            ?.querySelector("[aria-current=true]")
+            ?.scrollIntoView({ block: "nearest" }),
+        );
+      } else if (message) {
+        if (pressed === "enter") {
+          event.preventDefault();
+          openMessage(message);
+        } else if (message.folder !== "Drafts") {
+          if (["r", "a", "f"].includes(pressed))
+            reply(
+              message,
+              pressed === "r" ? "reply" : pressed === "a" ? "all" : "forward",
+            );
+          if (pressed === "s") void flag(message, "starred");
+          if (pressed === "u") void flag(message, "read");
+          if (pressed === "e") void move(message, "Archive");
+          if (pressed === "delete") void move(message, "Trash");
+        }
+      }
+    };
+    window.addEventListener("keydown", focus);
+    return () => window.removeEventListener("keydown", focus);
+  });
+  const otherFolders = Array.from(
+    new Set(
+      activeAccounts.flatMap((a) =>
+        (folders[a.id] || [])
+          .filter((f) => !f.attributes.includes("NoSelect"))
+          .map((f) => f.name),
+      ),
+    ),
+  ).filter(
+    (name) =>
+      !canonical.some((c) => c.toLowerCase() === name.toLowerCase()) &&
+      !activeAccounts.some((a) =>
+        canonical.some((c) => actualFolder(a, c) === name),
+      ),
+  );
+
+  return (
+    <div className={`shell ${narrowReader ? "reading" : ""}`}>
+      <header className="topbar">
+        <button
+          className="brand"
+          onClick={() => {
+            setAccountId("");
+            switchFolder("INBOX");
+          }}
+        >
+          <img src={mark} alt="" />
+          <span>
+            Hajjaj<span className="brand-mail"> Mail</span>
+          </span>
+        </button>
+        <nav className="workspaces" aria-label="Workspaces">
+          {primary.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              className={view === id ? "active" : ""}
+              aria-current={view === id ? "page" : undefined}
+              onClick={() => switchView(id)}
+              title={label}
+            >
+              <Icon size={17} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </nav>
+        <div className="top-actions">
+          <div className="search">
+            <Search size={17} />
+            <input
+              aria-label="Search"
+              placeholder={view === "mail" ? "Search mail" : `Search ${view}`}
+              value={query}
+              ref={search}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setPage(0);
+                setSelected(null);
+              }}
+            />
+            {query ? (
+              <Tool label="Clear search" onClick={() => setQuery("")}>
+                <X size={14} />
+              </Tool>
+            ) : (
+              <kbd>{mod} K</kbd>
+            )}
+          </div>
+          <Tool label="Settings" onClick={() => setDialog("settings")}>
+            <Settings size={18} />
+          </Tool>
+        </div>
+      </header>
+      <div className="workspace">
+        <aside className="sidebar" aria-label="Mail folders">
+          <button className="compose-button" onClick={() => openComposer()}>
+            <PencilLine size={18} />
+            <span>Compose</span>
+          </button>
+          <div className="nav-caption">
+            <span>Mailbox</span>
+          </div>
+          <nav className="folder-list">
+            {[...canonical, ...otherFolders].map((name) => {
+              const Icon = stylesFor(name);
+              return (
+                <button
+                  key={name}
+                  className={
+                    view === "mail" && folder === name ? "selected" : ""
+                  }
+                  aria-current={
+                    view === "mail" && folder === name ? "page" : undefined
+                  }
+                  title={labels[name] || name}
+                  onClick={() => switchFolder(name)}
+                >
+                  <Icon size={18} />
+                  <span>{labels[name] || name}</span>
+                  {name === "INBOX" && unread > 0 && <small>{unread}</small>}
+                  {name === "Outbox" && outbox.length > 0 && (
+                    <small>{outbox.length}</small>
+                  )}
+                  {name === "Drafts" && drafts.length > 0 && (
+                    <small>{drafts.length}</small>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+          <div className="nav-caption accounts-caption">
+            <span>Accounts</span>
+            <Tool
+              label="Add account"
+              onClick={() => setDialog(desktop ? "add-account" : "settings")}
+            >
+              <Plus size={16} />
+            </Tool>
+          </div>
+          {showDemo ? (
+            <button
+              className="account-pick"
+              onClick={() => setDialog(desktop ? "add-account" : "settings")}
+            >
+              <span className="account-dot" />
+              <span>Sample workspace</span>
+            </button>
+          ) : accounts.length ? (
+            <>
+              <button
+                className={`account-pick ${!accountId ? "picked" : ""}`}
+                onClick={() => {
+                  setAccountId("");
+                  switchFolder("INBOX");
+                }}
+              >
+                <span className="account-dot" />
+                <span>All accounts</span>
+              </button>
+              {accounts.map((account) => (
+                <button
+                  key={account.id}
+                  className={`account-pick ${accountId === account.id ? "picked" : ""}`}
+                  title={account.email}
+                  onClick={() => {
+                    setAccountId(account.id);
+                    switchFolder("INBOX");
+                  }}
+                >
+                  <span className="account-dot" />
+                  <span>{account.name}</span>
+                </button>
+              ))}
+            </>
+          ) : (
+            <button
+              className="account-pick"
+              onClick={() => setDialog(desktop ? "add-account" : "settings")}
+            >
+              <Plus size={15} />
+              <span>Connect an account</span>
+            </button>
+          )}
+          <div className="sidebar-bottom">
+            <button
+              title="Keyboard shortcuts"
+              onClick={() => setDialog("help")}
+            >
+              <CircleHelp size={18} />
+              <span>Keyboard shortcuts</span>
+              <kbd>?</kbd>
+            </button>
+            <button
+              title={status || (showDemo ? "Sample workspace" : "Sync mail")}
+              onClick={() =>
+                showDemo ? setDialog("settings") : void sync(true)
+              }
+              className="connection"
+            >
+              <span className={`status-dot ${status ? "warning" : ""}`} />
+              <span>
+                {syncing
+                  ? "Syncing mail"
+                  : status
+                    ? "Sync needs attention"
+                    : showDemo
+                      ? "Sample workspace"
+                      : accounts.length
+                        ? "Mail connected"
+                        : "No accounts"}
+              </span>
+            </button>
+          </div>
+        </aside>
+        {view === "mail" && folder === "Outbox" ? (
+          <Outbox entries={outbox} />
+        ) : view !== "mail" ? (
+          <Organizer
+            key={view}
+            kind={view}
+            items={allItems}
+            edit={setEditItem}
+            toggle={(item) =>
+              void saveItem({ ...item, done: !item.done }).catch((reason) =>
+                feedback(describeError(reason)),
+              )
+            }
+            add={addItem}
+            sync={() => void syncOrganizer()}
+            syncing={davSyncing || google.syncing}
+            query={deferredQuery}
+            calendarMonth={calendarMonth}
+            setCalendarMonth={setCalendarMonth}
+            calendars={allCollections.filter(
+              (collection) => collection.kind === "calendar",
+            )}
+            ignoredCalendars={ignoredCalendars}
+            setCalendarVisible={setCalendarVisible}
+            syncIssue={
+              google.issue(view) ||
+              (accounts.some((account) => account.provider === "gmail") &&
+              !accounts.some((account) => account.googleServices?.[view])
+                ? "Reconnect Gmail in Settings to grant access to this Google service."
+                : undefined)
+            }
+            contactMail={(email) => openComposer({ to: email })}
+          />
+        ) : (
+          <>
+            <section className="message-list">
+              <div className="list-head">
+                <div className="list-title">
+                  <h1>{labels[folder] || folder}</h1>
+                  <Tool label="Sync mail" onClick={() => void sync(true)}>
+                    <RefreshCw size={17} className={syncing ? "spin" : ""} />
+                  </Tool>
+                </div>
+                <div className="list-meta">
+                  {visible.length}{" "}
+                  {visible.length === 1 ? "message" : "messages"}
+                  {folder === "INBOX" && unread > 0 && (
+                    <>
+                      {" "}
+                      <span>·</span> {unread} unread
+                    </>
+                  )}
+                </div>
+              </div>
+              <div className="tabs mail-tabs">
+                {["All messages", "Unread"].map((value) => (
+                  <button
+                    key={value}
+                    className={filter === value ? "current" : ""}
+                    aria-pressed={filter === value}
+                    onClick={() => {
+                      setFilter(value);
+                      setPage(0);
+                      setSelected(null);
+                    }}
+                  >
+                    {value}
+                  </button>
+                ))}
+              </div>
+              <div ref={list} className="mail-rows" aria-label="Messages">
+                {rows.length === 0 ? (
+                  <Empty
+                    title={query ? "No matches" : "Nothing here yet"}
+                    detail={
+                      query
+                        ? "Try a different search."
+                        : folder === "Drafts"
+                          ? "Saved drafts appear here."
+                          : "Messages in this folder will appear here."
+                    }
+                  />
+                ) : (
+                  rows.map((item, index) => {
+                    const current = message?.id === item.id;
+                    const earlier = rows[index - 1];
+                    const day = Number.isNaN(new Date(item.date).getTime())
+                      ? ""
+                      : dayKey(new Date(item.date));
+                    const group =
+                      day &&
+                      (!earlier || day !== dayKey(new Date(earlier.date)));
+                    const groupLabel =
+                      day === dayKey()
+                        ? "Today"
+                        : messageTime(item.date) === "Yesterday"
+                          ? "Yesterday"
+                          : new Date(item.date).toLocaleDateString(undefined, {
+                              weekday: "long",
+                              month: "short",
+                              day: "numeric",
+                            });
+                    return (
+                      <div className="row-group" key={item.id}>
+                        {group && (
+                          <div className="group-title">{groupLabel}</div>
+                        )}
+                        <div
+                          className={`mail-row ${current ? "current" : ""} ${!item.read ? "unread" : ""}`}
+                        >
+                          <button
+                            className="mail-open"
+                            aria-current={current ? "true" : undefined}
+                            onClick={() => openMessage(item)}
+                          >
+                            <Avatar name={item.from} size={35} />
+                            <span className="mail-summary">
+                              <span className="row-top">
+                                <strong>
+                                  {item.from ||
+                                    item.address ||
+                                    "Unknown sender"}
+                                </strong>
+                                <time>{messageTime(item.date)}</time>
+                              </span>
+                              <span className="row-subject">
+                                {item.subject}
+                              </span>
+                              <span className="row-preview">
+                                {item.preview}
+                              </span>
+                            </span>
+                          </button>
+                          {item.folder !== "Drafts" && (
+                            <button
+                              type="button"
+                              className={`row-star ${item.starred ? "starred" : ""}`}
+                              title={
+                                item.starred ? "Remove star" : "Star message"
+                              }
+                              aria-label={
+                                item.starred ? "Remove star" : "Star message"
+                              }
+                              aria-pressed={item.starred}
+                              onClick={() => void flag(item, "starred")}
+                            >
+                              <Star
+                                size={14}
+                                fill={item.starred ? "currentColor" : "none"}
+                              />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+              <footer className="list-footer">
+                <span>
+                  {visible.length
+                    ? `${currentPage * 50 + 1}–${Math.min((currentPage + 1) * 50, visible.length)} of ${visible.length}`
+                    : "0 messages"}
+                </span>
+                {!showDemo &&
+                  !query &&
+                  !["Starred", "Drafts"].includes(folder) &&
+                  activeAccounts.some((account) => {
+                    const cacheKey = key(
+                      account.id,
+                      actualFolder(account, folder),
+                    );
+                    const limit = downloadLimits.current.get(cacheKey) || 100;
+                    return (
+                      limit < 500 && (mail[cacheKey]?.length ?? 0) >= limit
+                    );
+                  }) && (
+                    <button
+                      className="older"
+                      disabled={syncing}
+                      onClick={() => void loadOlder()}
+                    >
+                      Load older
+                    </button>
+                  )}
+                <Tool
+                  label="Previous page"
+                  disabled={currentPage === 0}
+                  onClick={() => {
+                    setPage(currentPage - 1);
+                    setSelected(null);
+                    list.current?.scrollTo(0, 0);
+                  }}
+                >
+                  <ChevronLeft size={17} />
+                </Tool>
+                <Tool
+                  label="Next page"
+                  disabled={currentPage === maxPage}
+                  onClick={() => {
+                    setPage(currentPage + 1);
+                    setSelected(null);
+                    list.current?.scrollTo(0, 0);
+                  }}
+                >
+                  <ChevronRight size={17} />
+                </Tool>
+              </footer>
+            </section>
+            <section className="reader" aria-label="Reading pane">
+              {message ? (
+                <>
+                  <div className="reader-toolbar">
+                    <div className="reader-nav">
+                      <span className="mobile-back">
+                        <Tool
+                          label="Back to messages"
+                          onClick={() => setNarrowReader(false)}
+                        >
+                          <ArrowLeft size={20} />
+                        </Tool>
+                      </span>
+                      <Inbox size={17} />
+                      <span>{labels[folder] || folder}</span>
+                      <ChevronRight size={13} />
+                      <span className="crumb-label">Message</span>
+                    </div>
+                    {message.folder !== "Drafts" && (
+                      <div className="reader-actions">
+                        <Tool
+                          label="Archive (E)"
+                          onClick={() => void move(message, "Archive")}
+                        >
+                          <Archive size={17} />
+                        </Tool>
+                        <Tool
+                          label="Move to trash (Delete)"
+                          onClick={() => void move(message, "Trash")}
+                        >
+                          <Trash2 size={17} />
+                        </Tool>
+                        <Tool
+                          label={
+                            message.read
+                              ? "Mark as unread (U)"
+                              : "Mark as read (U)"
+                          }
+                          onClick={() => void flag(message, "read")}
+                        >
+                          {message.read ? (
+                            <Mail size={17} />
+                          ) : (
+                            <MailOpen size={17} />
+                          )}
+                        </Tool>
+                        <div className="toolbar-rule" />
+                        <Tool
+                          label={
+                            message.starred ? "Remove star (S)" : "Star (S)"
+                          }
+                          active={message.starred}
+                          onClick={() => void flag(message, "starred")}
+                        >
+                          <Star
+                            size={17}
+                            fill={message.starred ? "currentColor" : "none"}
+                          />
+                        </Tool>
+                        <div className="more-holder">
+                          <Tool
+                            label="More message actions"
+                            onClick={() => setMore(!more)}
+                          >
+                            <Ellipsis size={21} />
+                          </Tool>
+                          {more && (
+                            <div className="popover">
+                              <button
+                                onClick={() => addItem(undefined, message)}
+                              >
+                                <ClipboardPlus size={17} />
+                                Create task
+                              </button>
+                              <button onClick={() => reply(message, "forward")}>
+                                <Forward size={17} />
+                                Forward
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                  <div className="reader-scroll" key={message.id}>
+                    <article className="letter">
+                      <h2>{message.subject}</h2>
+                      <div className="sender">
+                        <Avatar name={message.from} size={47} />
+                        <div>
+                          <strong>{message.from}</strong>
+                          <span>{message.address}</span>
+                        </div>
+                        <time>{messageTime(message.date)}</time>
+                      </div>
+                      {isSample && (
+                        <div
+                          className="collection-art"
+                          aria-label="Fieldwork Spring Collection cover"
+                        >
+                          <div className="art-text">
+                            <span>Fieldwork Studio</span>
+                            <strong>
+                              Spring
+                              <br />
+                              collection.
+                            </strong>
+                          </div>
+                          <div className="art-shapes" aria-hidden="true">
+                            <i />
+                            <i />
+                            <i />
+                          </div>
+                        </div>
+                      )}
+                      {invitation && message.accountId && (
+                        <div className="invitation-card">
+                          <CalendarDays size={24} />
+                          <div>
+                            <strong>{invitation.title}</strong>
+                            <p>
+                              {invitation.method === "CANCEL"
+                                ? "Event canceled"
+                                : invitation.method === "REPLY"
+                                  ? "Guest response"
+                                  : "Calendar invitation"}
+                              {invitation.date &&
+                                ` · ${invitation.date.replace("T", " ")}`}
+                            </p>
+                            {recorded?.response && (
+                              <p>
+                                Your response: {recorded.response.toLowerCase()}
+                              </p>
+                            )}
+                            {invitation.method === "REQUEST" && inviteForMe && (
+                              <div className="invitation-actions">
+                                {(
+                                  [
+                                    ["ACCEPTED", "Accept"],
+                                    ["TENTATIVE", "Maybe"],
+                                    ["DECLINED", "Decline"],
+                                  ] as const
+                                ).map(([status, label]) => (
+                                  <button
+                                    className={
+                                      status === "ACCEPTED"
+                                        ? "primary"
+                                        : "quiet"
+                                    }
+                                    key={status}
+                                    disabled={responding}
+                                    onClick={() =>
+                                      void handleInvitation(
+                                        invitation,
+                                        message,
+                                        status,
+                                      )
+                                    }
+                                  >
+                                    {label}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                            {invitation.method === "CANCEL" && inviteForMe && (
+                              <button
+                                className="quiet"
+                                disabled={responding}
+                                onClick={() =>
+                                  void handleInvitation(invitation, message)
+                                }
+                              >
+                                Apply cancellation
+                              </button>
+                            )}
+                            {invitation.method === "REPLY" && recorded && (
+                              <button
+                                className="quiet"
+                                disabled={responding}
+                                onClick={() =>
+                                  void handleInvitation(invitation, message)
+                                }
+                              >
+                                Record response
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                      <MailBody
+                        key={message.id}
+                        message={message}
+                        trustedSenders={trustedImageSenders}
+                        trustSender={(address) =>
+                          updateTrustedImageSenders([
+                            ...trustedImageSenders,
+                            address,
+                          ])
+                        }
+                        onError={(reason) => feedback(describeError(reason))}
+                      />
+                      {message.truncated && (
+                        <button
+                          className="quiet inline-action"
+                          onClick={() => void expandMessage(message)}
+                        >
+                          Load full message
+                        </button>
+                      )}
+                      {message.files.length > 0 && (
+                        <div className="file-list">
+                          {message.files.map((file, index) => (
+                            <button
+                              className="quiet"
+                              key={index}
+                              onClick={() => {
+                                if (!message.accountId || !desktop)
+                                  return feedback(
+                                    "This file belongs to the local draft",
+                                  );
+                                void desktop
+                                  .core("attachment", message.accountId, {
+                                    folder: message.folder,
+                                    uid: message.uid,
+                                    index,
+                                  })
+                                  .catch((reason) =>
+                                    feedback(describeError(reason)),
+                                  );
+                              }}
+                            >
+                              <Paperclip size={15} />
+                              {file}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {message.folder === "Drafts" ? (
+                        <button
+                          className="primary inline-action"
+                          onClick={() => openMessage(message)}
+                        >
+                          Edit draft
+                        </button>
+                      ) : (
+                        <div className="reply-bar">
+                          <button onClick={() => reply(message, "reply")}>
+                            <Reply size={17} />
+                            Reply
+                          </button>
+                          <button onClick={() => reply(message, "all")}>
+                            <ReplyAll size={17} />
+                            Reply all
+                          </button>
+                          <button onClick={() => reply(message, "forward")}>
+                            <Forward size={17} />
+                            Forward
+                          </button>
+                        </div>
+                      )}
+                    </article>
+                  </div>
+                </>
+              ) : (
+                <Empty
+                  title="No message selected"
+                  detail="Choose a message to read it here."
+                />
+              )}
+            </section>
+          </>
+        )}
+      </div>
+      {dialog === "help" && <Help close={() => setDialog(null)} />}
+      {(dialog === "settings" || dialog === "add-account") && (
+        <SettingsDialog
+          close={() => setDialog(null)}
+          startWithAddAccount={dialog === "add-account"}
+          theme={theme}
+          setTheme={setTheme}
+          accentColor={accentColor}
+          setAccentColor={setAccentColor}
+          notifications={notifications}
+          setNotifications={setNotifications}
+          trustedImageSenders={trustedImageSenders}
+          removeTrustedImageSender={(address) =>
+            updateTrustedImageSenders(
+              trustedImageSenders.filter((value) => value !== address),
+            )
+          }
+          accounts={accounts}
+          davCollections={collections}
+          davSyncing={davSyncing}
+          syncDav={() => void syncDav()}
+          setAccounts={(next, davAccountId) => {
+            if (davAccountId) {
+              const previous = accounts.find(
+                (account) => account.id === davAccountId,
+              );
+              const saved = next.find((account) => account.id === davAccountId);
+              const current = (collection?: Collection) => {
+                if (collection?.accountId !== davAccountId) return true;
+                if (!previous || !saved) return false;
+                const kind = davKind(collection.kind);
+                return davEndpoint(previous, kind) === davEndpoint(saved, kind);
+              };
+              setCollections((items) => items.filter(current));
+              setRemoteItems((items) =>
+                items.filter((item) => current(item.collection)),
+              );
+              if (saved && hasDav(saved))
+                void syncDav(ignoredCalendars, [saved], false);
+            }
+            setAccounts(next);
+            if (next.length) {
+              setDemoEnabled(false);
+              setAccountId("");
+              switchFolder("INBOX");
+            }
+          }}
+          feedback={feedback}
+        />
+      )}
+      {draft && (
+        <Composer
+          draft={draft}
+          setDraft={setDraft}
+          close={() => saveDraft(false)}
+          busy={busy}
+          send={() => void send()}
+          sendError={sendError}
+          accounts={accounts}
+          contacts={allItems.filter((i) => i.kind === "contacts")}
+          discard={() => {
+            if (!busy) {
+              setDrafts((current) => current.filter((i) => i.id !== draftId));
+              setDraft(null);
+            }
+          }}
+          save={() => saveDraft(true)}
+        />
+      )}
+      {editItem && (
+        <ItemEditor
+          item={editItem}
+          close={() => setEditItem(null)}
+          save={saveItem}
+          remove={removeItem}
+          collections={allCollections.filter(
+            (collection) => !ignored(collection),
+          )}
+          accounts={accounts}
+        />
+      )}
+      {toast && (
+        <div role="status" className="toast">
+          <Bell size={17} />
+          <span>{toast}</span>
+          <Tool label="Dismiss" onClick={() => setToast("")}>
+            <X size={16} />
+          </Tool>
+        </div>
+      )}
+    </div>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(<App />);
