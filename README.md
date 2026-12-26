@@ -6,7 +6,14 @@ A desktop workspace for IMAP mail, SMTP submission, CalDAV calendars and tasks, 
 
 ## Run
 
-On Linux x86-64, download the AppImage from [GitHub Releases](https://github.com/mohamedhagag/HajjajMailClient/releases/latest), make it executable in your file manager, and open it. The public AppImage starts Gmail sign-in in your browser. You don’t need to create or enter an OAuth client ID.
+The [latest GitHub release](https://github.com/mohamedhagag/HajjajMailClient/releases/latest) offers two downloads.
+
+| Platform | Download | How to open |
+| --- | --- | --- |
+| Linux x86-64 | AppImage | Make it executable in your file manager, then open it. |
+| Windows x64 | Portable `.exe` | Open the executable directly. |
+
+Both downloads use hosted Gmail sign-in. You don’t need to create or enter an OAuth client ID. The [build guide](docs/builds.md) also covers the Windows installer, Linux ARM64, and macOS.
 
 Use Node.js 22.12+ and a stable Rust toolchain. You may need the OpenSSL development package and `pkg-config` on Linux.
 
@@ -19,11 +26,7 @@ Open **Settings → Accounts → Add account** to connect a mailbox. The sample 
 
 Run `npm run web` to work on the sample workspace in a browser. Live accounts, the tray, and native notifications are available in the desktop app. Run `npm run package` to make an unpacked desktop build for the current OS and architecture.
 
-On Windows and macOS, run `npm run package:release` on the target OS to build the desktop app with Gmail sign-in. Open **Settings → Startup → Start on login** to launch the packaged app in the tray or menu bar when you sign in. For reliable macOS login-item behavior, sign and notarize the app. [Electron login item settings](https://www.electronjs.org/docs/latest/api/app#appsetloginitemsettingssettings-macos-windows)
-
-On Linux x86-64 or ARM64, run `npm run package:appimage` to build a Gmail-enabled AppImage for the host architecture. The first build uses Podman or Docker to compile the AppImage runtime. The executable AppImage is written to `release/` and falls back to temporary extraction automatically when mounting is unavailable.
-
-The Linux AppImage advertises `mailto:` support when integrated into the desktop. Set Hajjaj Mail as your default email client in your desktop settings. On Windows, the release installer registers Hajjaj Mail for `MAILTO`. Choose it under **Settings → Apps → Default apps** after installation. Email links open a new draft even when Hajjaj Mail is running in the tray.
+The Linux AppImage advertises `mailto:` support when integrated into the desktop. Set Hajjaj Mail as your default email client in your desktop settings. On Windows, build and run the [Windows installer](docs/builds.md#windows) to register Hajjaj Mail for `MAILTO`, then choose it under **Settings → Apps → Default apps**.
 
 Each build command increments the patch version once and keeps the npm and Rust manifests and lockfiles in sync. The Vite development server started with `npm run web` leaves the version alone.
 
@@ -50,7 +53,7 @@ Provider icons are sourced from the official app listings. [Gmail](https://apps.
 
 ## Gmail OAuth
 
-The public AppImage uses the hosted Gmail sign-in service and stores account tokens in the OS credential store. The AppImage connects directly to Google for mail and organizer data.
+The public Linux and Windows builds use the hosted Gmail sign-in service and store account tokens in the OS credential store. The desktop app connects directly to Google for mail and organizer data.
 
 Google asks for Gmail, Calendar, Contacts, and Tasks access in the same sign-in flow. Hajjaj Mail discovers and syncs the services you approve. If you connected Gmail before this update, connect the same address again in Settings to grant the new permissions. Google Contacts syncs read-only, including names, email addresses, and postal addresses. Google Tasks and writable Google calendars can be edited from the app.
 
@@ -85,7 +88,7 @@ Run `node server/gmail-broker.cjs` under a service supervisor with Node.js 22 or
 
 The process listens on `127.0.0.1:8789` by default. Forward an HTTPS hostname or path to it with a reverse proxy. If using a path prefix, strip the prefix before forwarding. Disable logging of request and response bodies, and apply upstream request limits to the token and refresh routes.
 
-Build the public AppImage with `HAJJAJ_GMAIL_BROKER_URL=https://your-oauth-host.example/ npm run package:appimage`. The build includes only the service URL. The browser still returns to Hajjaj Mail’s local callback. The service exchanges the OAuth code and refreshes access tokens. Hajjaj Mail stores the encrypted refresh handle in the OS credential store and connects directly to Google for mail, calendars, contacts, and tasks.
+Set `HAJJAJ_GMAIL_BROKER_URL` to your service’s HTTPS address before running the [build command for your platform](docs/builds.md). The package includes only the service URL. The browser returns to Hajjaj Mail’s local callback. The service exchanges the OAuth code and refreshes access tokens. Hajjaj Mail stores the encrypted refresh handle in the OS credential store.
 
 The official service runs at `https://gmail-signin.msr.hajjaj.pro/`. Its systemd unit starts at boot and uses `Restart=on-failure` to recover automatically.
 

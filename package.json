@@ -14,6 +14,7 @@
     "package": "node scripts/build.cjs directory",
     "preview": "vite preview --host 127.0.0.1",
     "package:release": "node scripts/build.cjs release",
+    "package:portable": "node scripts/build.cjs portable",
     "package:appimage": "node scripts/build.cjs appimage"
   },
   "build": {
@@ -55,6 +56,9 @@
     },
     "nsis": {
       "include": "scripts/windows-mailto.nsh"
+    },
+    "portable": {
+      "artifactName": "Hajjaj-Mail-${version}-${arch}-Portable.${ext}"
     },
     "directories": {
       "output": "release"
