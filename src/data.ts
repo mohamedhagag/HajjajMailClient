@@ -240,6 +240,7 @@ const sample = (
   folder: "INBOX",
   from,
   address,
+  to: ["sam@fieldwork.example"],
   subject,
   body,
   preview: body.replaceAll("\n", " "),

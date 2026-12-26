@@ -501,13 +501,22 @@ function App() {
     () => parseInvitation(message?.calendar),
     [message?.calendar],
   );
-  const inviteAccount = accounts.find(
+  const messageAccount = accounts.find(
     (account) => account.id === message?.accountId,
   );
+  const recipientAddresses = message?.to ?? [];
+  const copiedAddresses = message?.cc ?? [];
+  const mailboxAddress = messageAccount?.email;
+  const showMailbox = Boolean(
+    mailboxAddress &&
+    ![message?.address, ...recipientAddresses, ...copiedAddresses].some(
+      (address) => address?.toLowerCase() === mailboxAddress.toLowerCase(),
+    ),
+  );
   const inviteForMe =
-    !!inviteAccount &&
+    !!messageAccount &&
     invitation?.attendees.some(
-      (attendee) => attendee.email === inviteAccount.email.toLowerCase(),
+      (attendee) => attendee.email === messageAccount.email.toLowerCase(),
     );
   const recorded =
     invitation &&
@@ -515,7 +524,7 @@ function App() {
       (item) =>
         item.meeting?.uid === invitation.uid &&
         item.meeting.organizer === invitation.organizer &&
-        item.meeting.accountId === inviteAccount?.id,
+        item.meeting.accountId === messageAccount?.id,
     )?.meeting;
 
   function feedback(value: string) {
@@ -2515,6 +2524,28 @@ function App() {
                         <div>
                           <strong>{message.from}</strong>
                           <span>{message.address}</span>
+                          {(recipientAddresses.length > 0 || copiedAddresses.length > 0 || showMailbox) && (
+                            <dl className="message-recipients">
+                              {recipientAddresses.length > 0 && (
+                                <>
+                                  <dt>To</dt>
+                                  <dd>{recipientAddresses.join(", ")}</dd>
+                                </>
+                              )}
+                              {copiedAddresses.length > 0 && (
+                                <>
+                                  <dt>Cc</dt>
+                                  <dd>{copiedAddresses.join(", ")}</dd>
+                                </>
+                              )}
+                              {showMailbox && (
+                                <>
+                                  <dt>Mailbox</dt>
+                                  <dd>{mailboxAddress}</dd>
+                                </>
+                              )}
+                            </dl>
+                          )}
                         </div>
                         <time>{messageTime(message.date)}</time>
                       </div>

@@ -13,6 +13,10 @@ export type MessageContentMenu = {
   reloadDisplay: () => void;
 };
 
+const widthContainers =
+  "div, main, section, article, header, footer, center, table, td, th, blockquote, figure, p, pre, img";
+const wrappingElements = "td, th, a";
+
 export function draftFromMailto(address: string): Pick<Draft, "to" | "cc" | "bcc" | "subject" | "body"> {
   const url = new URL(address);
   if (url.protocol !== "mailto:" || url.host) throw new Error("Invalid email link.");
@@ -72,6 +76,17 @@ function prepareMail(html: string, inlineImages?: Mail["inlineImages"]) {
     RETURN_DOM: true,
   });
   if (!body?.innerHTML.trim()) return null;
+  for (const element of body.querySelectorAll<HTMLElement>(widthContainers)) {
+    // Inline !important declarations take precedence over the reader stylesheet.
+    for (const property of ["min-width", "min-inline-size"]) {
+      if (element.style.getPropertyPriority(property))
+        element.style.removeProperty(property);
+    }
+  }
+  for (const element of body.querySelectorAll<HTMLElement>(wrappingElements)) {
+    if (element.style.getPropertyValue("white-space") === "nowrap")
+      element.style.removeProperty("white-space");
+  }
   for (const link of body.querySelectorAll("a[href]")) {
     const original = link.getAttribute("href")!.trim();
     link.removeAttribute("href");
@@ -138,8 +153,30 @@ function isolatedDocument(
         max-height: none !important;
         position: static !important;
       }
-      html:root { overflow-y: hidden !important; }
-      body[data-mail-frame] { display: flow-root !important; overflow: visible !important; }
+      html:root { overflow: hidden !important; }
+      body[data-mail-frame] {
+        display: flow-root !important;
+        overflow: visible !important;
+        width: auto !important;
+        min-width: 0 !important;
+        margin-inline: 0 !important;
+        box-sizing: border-box !important;
+      }
+      body[data-mail-frame] :where(${widthContainers}) {
+        box-sizing: border-box !important;
+        min-inline-size: 0 !important;
+        max-inline-size: 100% !important;
+      }
+      body[data-mail-frame] :where(p, div, th, td, a, span, pre, code) {
+        overflow-wrap: anywhere !important;
+      }
+      body[data-mail-frame] :where(${wrappingElements}) {
+        white-space: normal !important;
+      }
+      body[data-mail-frame] :where(pre, [nowrap]) {
+        white-space: pre-wrap !important;
+      }
+      body[data-mail-frame] img { height: auto !important; }
     </style></head><body data-mail-frame>${content}</body></html>`;
 }
 
@@ -206,15 +243,30 @@ export function MailBody({
       let measureId = 0;
       const measure = () => {
         measureId = 0;
-        if (
-          frame.contentDocument !== content ||
-          !frame.getBoundingClientRect().width
-        )
-          return;
+        if (frame.contentDocument !== content || !frame.clientWidth) return;
+        const root = content.documentElement;
+        const width = root.clientWidth;
+        if (!width) return;
+        // Reflow ordinary mail at its original text size. Scale fixed layouts
+        // only when they still exceed the viewport after those adjustments.
+        body.style.setProperty("zoom", "1", "important");
+        body.style.removeProperty("width");
+        const layoutWidth = Math.max(root.scrollWidth, body.scrollWidth);
+        let scale = 1;
+        if (layoutWidth > width + 1) {
+          // Keep the layout width fixed when scaling so percentage widths
+          // cannot grow with the newly available layout space.
+          body.style.setProperty("width", `${layoutWidth}px`, "important");
+          scale = width / Math.max(root.scrollWidth, body.scrollWidth);
+          body.style.setProperty("zoom", String(scale), "important");
+          if (root.scrollWidth > width + 1) {
+            scale *= (width - 1) / root.scrollWidth;
+            body.style.setProperty("zoom", String(scale), "important");
+          }
+        }
         const bounds = body.getBoundingClientRect();
         const height =
-          Math.ceil(Math.max(bounds.bottom, bounds.top + body.scrollHeight)) +
-          2;
+          Math.ceil(Math.max(bounds.bottom, bounds.top + body.scrollHeight * scale)) + 2;
         if (height > 2 && frame.style.height !== `${height}px`) {
           frame.style.height = `${height}px`;
         }
