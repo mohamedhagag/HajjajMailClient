@@ -2,7 +2,11 @@
 
 A desktop workspace for IMAP mail, SMTP submission, CalDAV calendars and tasks, and CardDAV contacts. A Rust core handles the protocols and the SQLite mail cache. Electron provides the system tray, desktop notifications, and the React interface.
 
+![Hajjaj Mail inbox and message reader in the light theme](docs/screenshots/mail.png)
+
 ## Run
+
+On Linux x86-64, download the AppImage from [GitHub Releases](https://github.com/mohamedhagag/HajjajMailClient/releases/latest), make it executable in your file manager, and open it. The public AppImage starts Gmail sign-in in your browser. You don’t need to create or enter an OAuth client ID.
 
 Use Node.js 22.12+ and a stable Rust toolchain. You may need the OpenSSL development package and `pkg-config` on Linux.
 
@@ -23,7 +27,18 @@ The Linux AppImage advertises `mailto:` support when integrated into the desktop
 
 Each build command increments the patch version once and keeps the npm and Rust manifests and lockfiles in sync. The Vite development server started with `npm run web` leaves the version alone.
 
-## Connect a server
+## Connect an account
+
+Open **Settings → Accounts → Add account** and choose your provider.
+
+![Hajjaj Mail setup options for Gmail, Yahoo Mail, Zoho Mail, and other mail servers](docs/screenshots/accounts.png)
+
+- **Gmail** opens Google sign-in in your browser. Approve the services you want Hajjaj Mail to access.
+- **Yahoo Mail** fills in `imap.mail.yahoo.com:993` and `smtp.mail.yahoo.com:465` with implicit TLS. Enter your full Yahoo address and an app password from Yahoo Account Security. [Yahoo Mail settings](https://help.yahoo.com/kb/imap-settings-sln4075.html)
+- **Zoho Mail** fills in `imap.zoho.com:993` and `smtp.zoho.com:465` with implicit TLS. Enable IMAP in Zoho and check the server settings shown in your mailbox. Paid organization accounts and regional data centers can use different hosts. Edit the preset as needed and use an app-specific password when required. New free-plan accounts may lack IMAP access. [Zoho Mail settings](https://www.zoho.com/mail/help/imap-access.html)
+- **Other mail server** lets you enter your provider’s IMAP and SMTP settings.
+
+### Manual server settings
 
 - Enter an IMAP host and port, typically **993** for implicit TLS or **143** for STARTTLS. Enter the SMTP submission host and port, typically **587** for STARTTLS or **465** for implicit TLS.
 - Use a password or provider-issued app password. Credentials are protected by the OS credential store. On Linux, unlock KWallet or another supported keyring before saving an account.
@@ -33,7 +48,7 @@ Each build command increments the patch version once and keeps the npm and Rust 
 
 ## Gmail OAuth
 
-Open **Settings → Accounts → Add account**, choose **Gmail**, and continue in your browser. The app uses the publisher's OAuth registration and saves account tokens through the OS credential store. Choose **Other mail server** for manual IMAP/SMTP setup.
+The public AppImage uses the hosted Gmail sign-in service and stores account tokens in the OS credential store. The AppImage connects directly to Google for mail and organizer data.
 
 Google asks for Gmail, Calendar, Contacts, and Tasks access in the same sign-in flow. Hajjaj Mail discovers and syncs the services you approve. If you connected Gmail before this update, connect the same address again in Settings to grant the new permissions. Google Contacts syncs read-only, including names, email addresses, and postal addresses. Google Tasks and writable Google calendars can be edited from the app.
 
@@ -41,7 +56,9 @@ Calendar, Contacts, and Tasks each have a resource sidebar. Uncheck a calendar, 
 
 Accounts and calendars are assigned colors automatically. Change an account’s color in **Settings → Accounts**, or pick a calendar color in the Calendar sidebar.
 
-### Configure the release once
+![Hajjaj Mail monthly calendar and daily agenda in the dark theme](docs/screenshots/calendar.png)
+
+### Register the Gmail application
 
 Register Hajjaj Mail with a Google OAuth client of type **Desktop app**. Enable the Google Calendar API, People API, and Google Tasks API in the same Cloud project. The default scopes are listed in [desktop/oauth.cjs](desktop/oauth.cjs). While the Google project is in testing, add each consenting Gmail mailbox as a test user. Include the requested sensitive and restricted scopes in Google's verification process before public distribution. [Google desktop OAuth setup](https://developers.google.com/identity/protocols/oauth2/native-app) · [Gmail mail scope](https://developers.google.com/workspace/gmail/imap/xoauth2-protocol)
 
@@ -58,7 +75,19 @@ Create a local, Git-ignored `oauth.registration.json` at the project root.
 
 You can also place Google's downloaded Desktop app JSON under the `gmail` key. Keep mailbox tokens and confidential server credentials out of this file. Packaged resources are readable on the device, so the registration must be a public desktop client.
 
-Run `npm run package:release` to require and bundle the Gmail registration. A build server can supply the file through `HAJJAJ_OAUTH_REGISTRATION_FILE`. The app lists the mailbox folders before saving a new Gmail account. A development build made with `npm run package` can use manual account setup without a Gmail registration.
+For local direct sign-in builds, a build server can supply the registration file through `HAJJAJ_OAUTH_REGISTRATION_FILE`. A development build made with `npm run package` can use manual account setup without a Gmail registration.
+
+### Public builds with hosted Gmail sign-in
+
+Run `node server/gmail-broker.cjs` under a service supervisor with Node.js 22 or later. Give the service a private `HAJJAJ_OAUTH_REGISTRATION_FILE` containing the Gmail Desktop registration and set `HAJJAJ_GMAIL_BROKER_KEY` to a persistent, randomly generated 32-byte key encoded as 64 hex digits. With systemd, you can use `LoadCredential` to supply these as `registration.json` and `broker.key`. Rotating the key invalidates existing broker sign-ins.
+
+The process listens on `127.0.0.1:8789` by default. Forward an HTTPS hostname or path to it with a reverse proxy. If using a path prefix, strip the prefix before forwarding. Disable logging of request and response bodies, and apply upstream request limits to the token and refresh routes.
+
+Build the public AppImage with `HAJJAJ_GMAIL_BROKER_URL=https://your-oauth-host.example/ npm run package:appimage`. The build includes only the service URL. The browser still returns to Hajjaj Mail’s local callback. The service exchanges the OAuth code and refreshes access tokens. Hajjaj Mail stores the encrypted refresh handle in the OS credential store and connects directly to Google for mail, calendars, contacts, and tasks.
+
+The official service runs at `https://gmail-signin.msr.hajjaj.pro/`. Its systemd unit starts at boot and uses `Restart=on-failure` to recover automatically.
+
+For public users, publish the Google OAuth project to production and complete Google’s review for the requested scopes. [Google’s restricted-scope verification](https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification)
 
 ## Compose and send offline
 

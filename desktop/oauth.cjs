@@ -68,7 +68,8 @@ async function exchange(provider, fields) {
   };
 }
 
-async function authorize(kind, email, clientId, clientSecret, openBrowser) {
+async function authorize(kind, email, registration, openBrowser, exchangeCode) {
+  const { clientId, clientSecret = "" } = registration;
   const provider = providers[kind];
   if (!provider || !clientId)
     throw new Error(
@@ -153,14 +154,16 @@ async function authorize(kind, email, clientId, clientSecret, openBrowser) {
       client_id: clientId,
       ...(clientSecret ? { client_secret: clientSecret } : {}),
     };
-    const tokens = await exchange(provider, {
-      ...credentials,
-      grant_type: "authorization_code",
-      code,
-      redirect_uri: redirect,
-      code_verifier: verifier,
-    });
-    if (!tokens.refreshToken)
+    const tokens = exchangeCode
+      ? await exchangeCode({ code, redirect, verifier })
+      : await exchange(provider, {
+          ...credentials,
+          grant_type: "authorization_code",
+          code,
+          redirect_uri: redirect,
+          code_verifier: verifier,
+        });
+    if (!tokens.refreshToken && !tokens.refreshHandle)
       throw new Error(
         "The provider did not grant offline access. Reconnect and approve the requested mail permissions.",
       );
@@ -170,7 +173,9 @@ async function authorize(kind, email, clientId, clientSecret, openBrowser) {
         "Gmail access was declined. Reconnect and allow mail access to continue.",
       );
     }
-    return { ...tokens, scopes, clientId, clientSecret };
+    return exchangeCode
+      ? { ...tokens, scopes }
+      : { ...tokens, scopes, clientId, clientSecret };
   } finally {
     clearTimeout(timer);
     server.close();
@@ -198,4 +203,4 @@ function googlePermissions(scopes) {
   };
 }
 
-module.exports = { providers, authorize, refresh, googlePermissions };
+module.exports = { providers, authorize, exchange, refresh, googlePermissions, gmailMailScope };

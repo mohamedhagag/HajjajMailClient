@@ -68,6 +68,26 @@ const blankAccount: Account = {
   davUrl: "",
 };
 
+const mailPresets = [
+  {
+    name: "Yahoo Mail",
+    hint: "Connect with a Yahoo app password",
+    instructions: "Generate an app password in Yahoo Account Security and enter it here.",
+    passwordLabel: "Yahoo app password",
+    imapHost: "imap.mail.yahoo.com",
+    smtpHost: "smtp.mail.yahoo.com",
+  },
+  {
+    name: "Zoho Mail",
+    hint: "Use Zoho’s IMAP and SMTP settings",
+    instructions: "Enable IMAP in Zoho Mail. Check your Zoho server settings for your region and account type. Use an app password if your account requires one.",
+    passwordLabel: "Password or app password",
+    imapHost: "imap.zoho.com",
+    smtpHost: "smtp.zoho.com",
+  },
+] as const;
+type MailPreset = (typeof mailPresets)[number];
+
 type SettingsProps = {
   close: () => void;
   startWithAddAccount: boolean;
@@ -517,6 +537,7 @@ function Accounts({
 >) {
   const [choosing, setChoosing] = useState(startWithAddAccount);
   const [editing, setEditing] = useState<Account | null>(null);
+  const [preset, setPreset] = useState<MailPreset | null>(null);
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -544,9 +565,10 @@ function Accounts({
     if (editorOpen || choosing) heading.current?.focus();
   }, [editorOpen, choosing]);
 
-  function openEditor(account: Account) {
+  function openEditor(account: Account, providerPreset: MailPreset | null = null) {
     setChoosing(false);
     setEditing(account);
+    setPreset(providerPreset);
     setPassword("");
     setError("");
     setConfirmRemoval(false);
@@ -554,6 +576,7 @@ function Accounts({
   function closeEditor() {
     setChoosing(false);
     setEditing(null);
+    setPreset(null);
     setPassword("");
     setError("");
     setConfirmRemoval(false);
@@ -651,7 +674,9 @@ function Accounts({
         ? "Account details"
         : gmail
           ? "Connect Gmail"
-          : "Connect a mail server";
+          : preset
+            ? `Connect ${preset.name}`
+            : "Connect a mail server";
     return (
       <section>
         <button
@@ -686,6 +711,30 @@ function Accounts({
               </span>
               <ChevronRight size={16} aria-hidden="true" />
             </button>
+            {mailPresets.map((option) => (
+              <button
+                key={option.name}
+                type="button"
+                className="account-link"
+                onClick={() => openEditor({
+                  ...blankAccount,
+                  imapHost: option.imapHost,
+                  imapMode: "tls",
+                  smtpHost: option.smtpHost,
+                  smtpPort: 465,
+                  smtpMode: "tls",
+                }, option)}
+              >
+                <span className="settings-icon">
+                  <Mail size={20} aria-hidden="true" />
+                </span>
+                <span className="account-summary">
+                  <strong>{option.name}</strong>
+                  <small>{option.hint}</small>
+                </span>
+                <ChevronRight size={16} aria-hidden="true" />
+              </button>
+            ))}
             <button
               type="button"
               className="account-link"
@@ -709,6 +758,7 @@ function Accounts({
                 <legend>
                   {editing.provider ? "Mailbox" : "Sign-in details"}
                 </legend>
+                {preset && <p className="settings-description">{preset.instructions}</p>}
                 <div className="fields two">
                   <label>
                     Account name
@@ -748,7 +798,7 @@ function Accounts({
                         />
                       </label>
                       <label>
-                        Password or app password
+                        {preset?.passwordLabel || "Password or app password"}
                         <input
                           type="password"
                           required={!existing}

@@ -20,6 +20,7 @@ const oauth = require("./oauth.cjs");
 const googleOrganizer = require("./google-organizer.cjs");
 const { davUrl, discoveryRecords } = require("./dav-discovery.cjs");
 const { readRegistration } = require("./oauth-registration.cjs");
+const { brokerUrl, createBroker, readBroker } = require("./gmail-broker.cjs");
 const { createStartup } = require("./startup.cjs");
 const { createInboxWatchers } = require("./imap-idle.cjs");
 const {
@@ -38,8 +39,10 @@ let hideTitleBar = false;
 let titleBarMode = "native";
 let accounts = [];
 let oauthRegistrations = {};
+let gmailBroker = null;
 let accountWrites = Promise.resolve();
 const jobs = new Map();
+const refreshing = new Map();
 const activeNotifications = new Set();
 const pendingMailtoLinks = [];
 const operations = new Set([
@@ -180,18 +183,34 @@ async function credential(account) {
   );
   if (!account.provider) return saved;
   const old = JSON.parse(saved);
-  const current = await oauth.refresh(account.provider, old);
-  if (current !== old) {
-    const secret = protect(JSON.stringify(current));
-    await writeAccounts((items) =>
-      items.map((item) =>
-        item.id === account.id && item.secret === account.secret
-          ? { ...item, secret }
-          : item,
-      ),
-    );
+  if (old.expiresAt > Date.now() + 60000) return old.accessToken;
+  if (refreshing.has(account)) return refreshing.get(account);
+  const pending = (async () => {
+    let current;
+    if (account.provider === "gmail" && old.broker) {
+      if (!gmailBroker) throw new Error("Gmail sign-in is unavailable in this build.");
+      current = await gmailBroker.refresh(old);
+    } else {
+      current = await oauth.refresh(account.provider, old);
+    }
+    if (current !== old) {
+      const secret = protect(JSON.stringify(current));
+      await writeAccounts((items) =>
+        items.map((item) =>
+          item.id === account.id && item.secret === account.secret
+            ? { ...item, secret }
+            : item,
+        ),
+      );
+    }
+    return current.accessToken;
+  })();
+  refreshing.set(account, pending);
+  try {
+    return await pending;
+  } finally {
+    refreshing.delete(account);
   }
-  return current.accessToken;
 }
 
 let outboxRunning = false;
@@ -500,7 +519,7 @@ function installHandlers() {
     });
   });
   handle("oauth-availability", () => ({
-    gmail: !!oauthRegistrations.gmail,
+    gmail: !!(gmailBroker || oauthRegistrations.gmail),
     outlook: !!oauthRegistrations.outlook,
   }));
   let signingIn = false;
@@ -521,26 +540,23 @@ function installHandlers() {
     if (signingIn) throw new Error("Finish the current browser sign-in first.");
     signingIn = true;
     try {
-      const registration =
-        oauthRegistrations[provider] ??
-        (previous
-          ? JSON.parse(
-              safeStorage.decryptString(Buffer.from(previous.secret, "base64")),
-            )
-          : null);
-      if (!registration?.clientId) {
-        throw new Error(
-          "This build has no Hajjaj Mail registration for this provider.",
-        );
-      }
       protect("");
-      const tokens = await oauth.authorize(
-        provider,
-        email,
-        registration.clientId,
-        registration.clientSecret || "",
-        (url) => shell.openExternal(url),
-      );
+      const openBrowser = (url) => shell.openExternal(url);
+      let tokens;
+      if (provider === "gmail" && gmailBroker) {
+        tokens = await gmailBroker.authorize(email, openBrowser);
+      } else {
+        const registration =
+          oauthRegistrations[provider] ??
+          (previous
+            ? JSON.parse(
+                safeStorage.decryptString(Buffer.from(previous.secret, "base64")),
+              )
+            : null);
+        if (!registration?.clientId)
+          throw new Error("This build has no Hajjaj Mail registration for this provider.");
+        tokens = await oauth.authorize(provider, email, registration, openBrowser);
+      }
       const config = {
         id: previous?.id || require("node:crypto").randomUUID(),
         name:
@@ -768,9 +784,12 @@ else {
       } catch (error) {
         if (error.code !== "ENOENT") throw error;
       }
-      oauthRegistrations = readRegistration(
-        app.isPackaged ? process.resourcesPath : path.join(__dirname, ".."),
-      );
+      const resources = app.isPackaged ? process.resourcesPath : path.join(__dirname, "..");
+      const url = !app.isPackaged && process.env.HAJJAJ_GMAIL_BROKER_URL
+        ? brokerUrl(process.env.HAJJAJ_GMAIL_BROKER_URL)
+        : readBroker(resources);
+      if (url) gmailBroker = createBroker(url);
+      else oauthRegistrations = readRegistration(resources);
       await run({ command: "outbox_recover" });
       installHandlers();
       const savedWindow = await readWindowState(windowStateFile());
