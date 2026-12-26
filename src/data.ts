@@ -44,6 +44,8 @@ export type Mail = {
   date: string;
   body: string;
   html?: string | null;
+  inlineImages?: Record<string, string> | null;
+  inlineImagesCached?: boolean;
   preview: string;
   read: boolean;
   starred: boolean;
@@ -65,12 +67,30 @@ export type Draft = {
   body: string;
   files: FileData[];
   accountId?: string;
+  fontSize?: number;
   html?: string;
   calendar?: { method: "REQUEST" | "REPLY" | "CANCEL"; data: string };
   inReplyTo?: string;
   references?: string[];
 };
 export type Folder = { name: string; attributes: string[] };
+export type MailNotificationTarget = {
+  accountId: string;
+  folder: string;
+  id: string;
+};
+export type TitleBarStatus = {
+  hidden: boolean;
+  mode: "native" | "custom";
+  maximized: boolean;
+};
+export type TitleBarAction = "close" | "minimize" | "toggle-maximize";
+export type DesktopAction =
+  | "compose"
+  | "sync"
+  | "mailto-pending"
+  | { type: "inbox-changed"; accountId: string }
+  | { type: "open-message"; target: MailNotificationTarget };
 export type Collection = {
   name: string;
   url: string;
@@ -80,6 +100,19 @@ export type Collection = {
   components: string[] | null;
   accountId: string;
 };
+export type HiddenResources = Record<GoogleService, string[]>;
+export function collectionSupports(
+  collection: Collection,
+  kind: GoogleService,
+): boolean {
+  if (collection.googleId || collection.kind !== "calendar")
+    return collection.kind === kind;
+  if (kind === "contacts") return false;
+  return (
+    !collection.components ||
+    collection.components.includes(kind === "calendar" ? "VEVENT" : "VTODO")
+  );
+}
 export type RemoteItem = { url: string; etag: string; data: string };
 export type Item = {
   id: string;
@@ -118,8 +151,17 @@ export type OutboxEntry = {
   status: "pending" | "sending" | "failed" | "uncertain";
   error: string;
 };
+export type StartupStatus = { available: boolean; enabled: boolean };
 export type Desktop = {
+  startupStatus(): Promise<StartupStatus>;
+  setStartup(enabled: boolean): Promise<StartupStatus>;
+  titleBarStatus(): Promise<TitleBarStatus>;
+  setTitleBarHidden(hidden: boolean): Promise<TitleBarStatus>;
+  titleBarAction(action: TitleBarAction): Promise<void>;
+  onWindowMaximized(callback: (maximized: boolean) => void): () => void;
   openMailLink(url: string): Promise<void>;
+  takeMailtoLinks(): Promise<string[]>;
+  copyMessageText(text: string): Promise<void>;
   accounts(): Promise<Account[]>;
   googleOrganizer<T>(
     service: GoogleService,
@@ -149,10 +191,14 @@ export type Desktop = {
   ): Promise<Account[]>;
   removeAccount(id: string): Promise<Account[]>;
   core<T>(command: string, id: string, data?: object): Promise<T>;
-  notify(title: string, body: string): Promise<boolean>;
+  notify(
+    title: string,
+    body: string,
+    target?: MailNotificationTarget,
+  ): Promise<boolean>;
   theme(theme: "light" | "dark" | "system"): Promise<void>;
   unread(count: number): Promise<void>;
-  onAction(callback: (action: string) => void): () => void;
+  onAction(callback: (action: DesktopAction) => void): () => void;
 };
 declare global {
   interface Window {

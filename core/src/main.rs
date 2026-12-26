@@ -5,7 +5,7 @@ mod outbox;
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
-use std::io::Read;
+use std::io::{self, Read, Write};
 
 fn required<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
     value[key]
@@ -16,7 +16,10 @@ fn required<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
 
 fn cache(db: &Connection, account: &str, folder: &str) -> Result<Value> {
     let mut statement = db.prepare(
-        "SELECT data FROM messages WHERE account=?1 AND folder=?2 ORDER BY uid DESC LIMIT 500",
+        "SELECT CASE WHEN json_type(data, '$.inlineImages') = 'object'
+                     THEN json_remove(json_set(data, '$.inlineImagesCached', json('true')), '$.inlineImages')
+                     ELSE data END
+          FROM messages WHERE account=?1 AND folder=?2 ORDER BY uid DESC LIMIT 500",
     )?;
     let rows = statement.query_map(params![account, folder], |row| row.get::<_, String>(0))?;
     let messages = rows
@@ -56,6 +59,15 @@ fn run(input: &Value) -> Result<Value> {
     );")?;
     match command {
         "cache" => cache(&db, id, folder),
+        "cache_inline_images" => {
+            let data: String = db.query_row(
+                "SELECT COALESCE(json_extract(data, '$.inlineImages'), '{}')
+                   FROM messages WHERE account=?1 AND folder=?2 AND uid=?3 AND json_extract(data, '$.id')=?4",
+                params![id, folder, input["uid"].as_u64(), required(input, "messageId")?],
+                |row| row.get(0),
+            ).context("This message is no longer cached")?;
+            Ok(serde_json::from_str(&data)?)
+        }
         "purge" => {
             let transaction = db.transaction()?;
             transaction.execute("DELETE FROM messages WHERE account=?1", [id])?;
@@ -107,7 +119,7 @@ fn run(input: &Value) -> Result<Value> {
             transaction.commit()?;
             cache(&db, id, folder)
         }
-        "flag" | "move" | "attachment" => {
+        "flag" | "move" | "attachment" | "message_source" => {
             let uid = input["uid"]
                 .as_u64()
                 .and_then(|n| u32::try_from(n).ok())
@@ -143,8 +155,22 @@ fn run(input: &Value) -> Result<Value> {
                 mail::message_action(command, account, password, folder, uid, validity, input)?;
             if command == "attachment" && input["index"].is_null() {
                 db.execute(
-                    "UPDATE messages SET data=json_set(data, '$.body', ?4, '$.files', json(?5), '$.truncated', json('false'), '$.calendar', ?6) WHERE account=?1 AND folder=?2 AND uid=?3",
-                    params![id, folder, uid, result["body"].as_str(), result["files"].to_string(), result["calendar"].as_str()],
+                    "UPDATE messages SET data=json_set(data,
+                      '$.body', ?4, '$.files', json(?5), '$.truncated', json('false'),
+                      '$.calendar', ?6, '$.html', ?7, '$.bodyVersion', ?8, '$.inlineImages', json(?9))
+                      WHERE account=?1 AND folder=?2 AND uid=?3 AND validity=?10",
+                    params![
+                        id,
+                        folder,
+                        uid,
+                        result["body"].as_str(),
+                        result["files"].to_string(),
+                        result["calendar"].as_str(),
+                        result["html"].as_str(),
+                        result["bodyVersion"].as_u64(),
+                        result["inlineImages"].to_string(),
+                        validity
+                    ],
                 )?;
             }
             Ok(result)
@@ -193,7 +219,32 @@ fn flush_flags(
     Ok(())
 }
 
+fn watch_inbox() -> Result<()> {
+    let mut line = String::new();
+    io::stdin().read_line(&mut line)?;
+    let input: Value = serde_json::from_str(&line)?;
+    let account = &input["account"];
+    let password = required(&input, "password")?;
+    // Closing the parent's pipe shuts down the watcher even during a blocked IDLE read.
+    std::thread::spawn(|| {
+        let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
+        std::process::exit(0);
+    });
+    let mut output = io::stdout().lock();
+    mail::watch_inbox(account, password, |event| {
+        writeln!(output, "{event}")?;
+        output.flush()?;
+        Ok(())
+    })
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--watch-inbox") {
+        if watch_inbox().is_err() {
+            std::process::exit(1);
+        }
+        return;
+    }
     let result = (|| -> Result<Value> {
         let mut body = String::new();
         std::io::stdin().read_to_string(&mut body)?;

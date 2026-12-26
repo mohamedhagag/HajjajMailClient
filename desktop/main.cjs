@@ -9,7 +9,9 @@ const {
   safeStorage,
   dialog,
   nativeTheme,
+  screen,
   shell,
+  clipboard,
 } = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs/promises");
@@ -18,23 +20,38 @@ const oauth = require("./oauth.cjs");
 const googleOrganizer = require("./google-organizer.cjs");
 const { davUrl, discoveryRecords } = require("./dav-discovery.cjs");
 const { readRegistration } = require("./oauth-registration.cjs");
+const { createStartup } = require("./startup.cjs");
+const { createInboxWatchers } = require("./imap-idle.cjs");
+const {
+  readWindowState,
+  saveWindowState,
+  windowBounds,
+} = require("./window-state.cjs");
+const startup = createStartup(app);
+if (process.platform === "win32") app.setAppUserModelId("app.hajjaj.mail");
 
 const icon = path.join(__dirname, "../assets/app.png");
 let window,
   tray,
   quitting = false;
+let hideTitleBar = false;
+let titleBarMode = "native";
 let accounts = [];
 let oauthRegistrations = {};
 let accountWrites = Promise.resolve();
 const jobs = new Map();
+const activeNotifications = new Set();
+const pendingMailtoLinks = [];
 const operations = new Set([
   "folders",
   "cache",
+  "cache_inline_images",
   "purge",
   "sync",
   "flag",
   "move",
   "attachment",
+  "message_source",
   "dav_list",
   "dav_read",
   "dav_write",
@@ -43,6 +60,15 @@ const operations = new Set([
 
 const database = () => path.join(app.getPath("userData"), "mail.sqlite3");
 const accountFile = () => path.join(app.getPath("userData"), "accounts.json");
+const windowStateFile = () =>
+  path.join(app.getPath("userData"), "window-state.json");
+const titleBarFile = () =>
+  path.join(app.getPath("userData"), "hide-title-bar");
+const titleBarStatus = () => ({
+  hidden: hideTitleBar,
+  mode: titleBarMode,
+  maximized: window.isMaximized(),
+});
 const executable = () =>
   path.join(
     app.isPackaged
@@ -51,6 +77,21 @@ const executable = () =>
     process.platform === "win32" ? "hajjaj-core.exe" : "hajjaj-core",
   );
 const publicAccounts = () => accounts.map(({ secret, ...account }) => account);
+const inboxWatchers = createInboxWatchers({
+  executable,
+  authenticate: (account) =>
+    schedule(account.id, async () => {
+      const active = accounts.find((item) => item.id === account.id);
+      if (!active) throw new Error("That account is no longer connected.");
+      const { secret, ...config } = active;
+      return { account: config, password: await credential(active) };
+    }),
+  onChange: (accountId) => {
+    if (window && !window.isDestroyed() && !quitting) {
+      window.webContents.send("app-action", { type: "inbox-changed", accountId });
+    }
+  },
+});
 
 function writeAccounts(change) {
   const operation = accountWrites.then(async () => {
@@ -59,6 +100,7 @@ function writeAccounts(change) {
     await fs.writeFile(file + ".tmp", JSON.stringify(next), { mode: 0o600 });
     await fs.rename(file + ".tmp", file);
     accounts = next;
+    if (!quitting) inboxWatchers.reconcile(accounts);
     return publicAccounts();
   });
   accountWrites = operation.catch(() => {});
@@ -218,6 +260,16 @@ async function flushOutbox() {
 
 function reveal() {
   if (window.isMinimized()) window.restore();
+  if (!window.isVisible() && !window.isMaximized() && !window.isFullScreen()) {
+    const current = window.getNormalBounds();
+    const { minWidth, minHeight, ...visible } = windowBounds(screen, current);
+    if (
+      ["x", "y", "width", "height"].some((key) => visible[key] !== current[key])
+    ) {
+      window.setMinimumSize(minWidth, minHeight);
+      window.setBounds(visible);
+    }
+  }
   window.show();
   window.focus();
 }
@@ -233,15 +285,15 @@ function action(label, value, accelerator) {
   };
 }
 
-function createWindow() {
+function createWindow(startInTray, savedState) {
+  titleBarMode = hideTitleBar ? "custom" : "native";
   window = new BrowserWindow({
-    width: 1450,
-    height: 920,
-    minWidth: 620,
-    minHeight: 540,
+    ...windowBounds(screen, savedState?.bounds),
     icon,
     title: "Hajjaj Mail",
+    show: !startInTray,
     backgroundColor: "#211d3a",
+    frame: !hideTitleBar,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       sandbox: true,
@@ -250,65 +302,74 @@ function createWindow() {
       backgroundThrottling: false,
     },
   });
-  window.webContents.on("before-input-event", (event, input) => {
-    const shortcutModifier =
-      input.control || (process.platform === "darwin" && input.meta);
-    if (
-      input.type !== "keyDown" ||
-      !shortcutModifier ||
-      input.alt ||
-      input.shift ||
-      input.isComposing
-    ) {
-      return;
-    }
-    switch (input.key.toLowerCase()) {
-      case "q":
-        event.preventDefault();
-        app.quit();
-        break;
-      case "w":
-        event.preventDefault();
-        window.close();
-        break;
-    }
+  if (titleBarMode === "custom") {
+    const update = () =>
+      window.webContents.send("title-bar-maximized", window.isMaximized());
+    window.on("maximize", update);
+    window.on("unmaximize", update);
+  }
+  const installWindowKeys = (target) =>
+    target.webContents.on("before-input-event", (event, input) => {
+      const shortcutModifier =
+        input.control || (process.platform === "darwin" && input.meta);
+      if (
+        input.type !== "keyDown" ||
+        !shortcutModifier ||
+        input.alt ||
+        input.shift ||
+        input.isComposing
+      ) {
+        return;
+      }
+      switch (input.key.toLowerCase()) {
+        case "q":
+          event.preventDefault();
+          app.quit();
+          break;
+        case "w":
+          event.preventDefault();
+          target.close();
+          break;
+      }
+    });
+  installWindowKeys(window);
+  window.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (url !== "about:blank" || frameName !== "hajjaj-compose")
+      return { action: "deny" };
+    return {
+      action: "allow",
+      overrideBrowserWindowOptions: {
+        width: 800,
+        height: 690,
+        minWidth: 445,
+        minHeight: 390,
+        icon,
+        title: "New message — Hajjaj Mail",
+      },
+    };
   });
-  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  window.webContents.on("did-create-window", (child) => {
+    installWindowKeys(child);
+    child.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    child.webContents.on("will-navigate", (event) => event.preventDefault());
+  });
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   window.loadFile(path.join(__dirname, "../dist/index.html"));
+  if (savedState?.maximized) {
+    if (startInTray) window.once("show", () => window.maximize());
+    else window.maximize();
+  }
   window.on("close", (event) => {
+    saveWindowState(windowStateFile(), window);
     if (!quitting && tray) {
       event.preventDefault();
       window.hide();
     }
   });
   try {
-    const artwork = nativeImage.createFromPath(icon);
-    const { width, height } = artwork.getSize();
-    const bitmap = artwork.getBitmap();
-    let left = width;
-    let top = height;
-    let right = -1;
-    let bottom = -1;
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        if (bitmap[(y * width + x) * 4 + 3] === 0) continue;
-        left = Math.min(left, x);
-        right = Math.max(right, x);
-        top = Math.min(top, y);
-        bottom = Math.max(bottom, y);
-      }
-    }
-    const cropped =
-      right >= left && bottom >= top
-        ? artwork.crop({
-            x: left,
-            y: top,
-            width: right - left + 1,
-            height: bottom - top + 1,
-          })
-        : artwork;
-    const trayIcon = cropped.resize({ width: 32 });
+    const trayIcon = nativeImage.createFromPath(
+      path.join(__dirname, "../assets/tray.png"),
+    );
     tray = new Tray(trayIcon);
     tray.setToolTip("Hajjaj Mail");
     tray.setContextMenu(
@@ -322,6 +383,7 @@ function createWindow() {
     );
     tray.on("click", () => {
       if (window.isVisible() && !window.isMinimized()) {
+        saveWindowState(windowStateFile(), window);
         window.hide();
       } else {
         reveal();
@@ -331,6 +393,7 @@ function createWindow() {
     console.warn("Tray unavailable:", error.message);
   }
   Menu.setApplicationMenu(null);
+  if (startInTray && !tray) window.show();
 }
 
 function installHandlers() {
@@ -345,10 +408,43 @@ function installHandlers() {
       return callback(...args);
     });
   handle("accounts", publicAccounts);
+  handle("take-mailto-links", () => pendingMailtoLinks.splice(0));
+  handle("copy-message-text", (value) => {
+    if (typeof value !== "string") throw new Error("Invalid clipboard text.");
+    clipboard.writeText(value);
+  });
+  handle("startup-status", startup.status);
+  handle("title-bar-status", titleBarStatus);
+  handle("title-bar-set", async (hidden) => {
+    if (typeof hidden !== "boolean") throw new Error("Invalid title bar setting.");
+    const file = titleBarFile();
+    await fs.writeFile(file + ".tmp", hidden ? "1" : "0", { mode: 0o600 });
+    await fs.rename(file + ".tmp", file);
+    hideTitleBar = hidden;
+    return titleBarStatus();
+  });
+  handle("title-bar-action", (action) => {
+    if (titleBarMode !== "custom") return;
+    if (action === "minimize") window.minimize();
+    else if (action === "toggle-maximize") {
+      if (window.isMaximized()) window.unmaximize();
+      else window.maximize();
+    } else if (action === "close") window.close();
+    else throw new Error("Invalid window action.");
+  });
+  handle("startup-set", (enabled) => {
+    if (typeof enabled !== "boolean")
+      throw new Error("Invalid startup setting.");
+    return startup.set(enabled);
+  });
   handle("open-mail-link", (address) => {
     if (typeof address !== "string") throw new Error("Invalid mail link.");
     const url = new URL(address);
-    if (!["https:", "http:"].includes(url.protocol)) {
+    const phoneLink = url.protocol === "tel:" || url.protocol === "sms:";
+    if (
+      !["https:", "http:", "tel:", "sms:"].includes(url.protocol) ||
+      (phoneLink && (url.host || !url.pathname))
+    ) {
       throw new Error("Unsupported mail link.");
     }
     return shell.openExternal(url.href);
@@ -567,6 +663,8 @@ function installHandlers() {
     if (!account) throw new Error("That account is no longer connected.");
     if (command === "cache")
       return run({ command, account: { id }, folder: data.folder });
+    if (command === "cache_inline_images")
+      return run({ command, account: { id }, folder: data.folder, uid: data.uid, messageId: data.messageId });
     return schedule(id, async () => {
       const active = accounts.find((item) => item.id === id);
       if (!active) throw new Error("That account is no longer connected.");
@@ -608,10 +706,25 @@ function installHandlers() {
       return result;
     });
   });
-  handle("notify", (title, body) => {
+  handle("notify", (title, body, target) => {
     if (!Notification.isSupported()) return false;
     const notification = new Notification({ title, body, icon });
-    notification.on("click", reveal);
+    activeNotifications.add(notification);
+    const release = () => activeNotifications.delete(notification);
+    notification.once("close", release);
+    notification.once("failed", release);
+    notification.once("click", () => {
+      release();
+      if (!window || window.isDestroyed() || quitting) return;
+      reveal();
+      if (
+        typeof target?.id === "string" &&
+        typeof target.folder === "string" &&
+        typeof target.accountId === "string"
+      ) {
+        window.webContents.send("app-action", { type: "open-message", target });
+      }
+    });
     notification.show();
     return true;
   });
@@ -626,13 +739,24 @@ function installHandlers() {
   });
 }
 
-if (!app.requestSingleInstanceLock()) app.quit();
+const mailtoLinks = (args) => args.filter((arg) => /^mailto:/i.test(arg));
+const launchLinks = mailtoLinks(process.argv);
+if (!app.requestSingleInstanceLock({ mailtoLinks: launchLinks })) app.quit();
 else {
-  app.on("second-instance", () => {
-    if (window) reveal();
+  pendingMailtoLinks.push(...launchLinks);
+  app.on("second-instance", (_, args, _directory, data) => {
+    const links = mailtoLinks(Array.isArray(data?.mailtoLinks) ? data.mailtoLinks : args);
+    pendingMailtoLinks.push(...links);
+    if (!window || quitting) return;
+    if (links.length || !args.includes("--start-in-tray")) reveal();
+    if (links.length) window.webContents.send("app-action", "mailto-pending");
   });
   app.on("before-quit", () => {
     quitting = true;
+    inboxWatchers.stop();
+  });
+  app.on("activate", () => {
+    if (window && !quitting) reveal();
   });
   app.on("window-all-closed", () => app.quit());
   app
@@ -649,7 +773,20 @@ else {
       );
       await run({ command: "outbox_recover" });
       installHandlers();
-      createWindow();
+      const savedWindow = await readWindowState(windowStateFile());
+      hideTitleBar = await fs.readFile(titleBarFile(), "utf8").then(
+        (saved) => saved === "1",
+        (error) => {
+          if (error.code !== "ENOENT")
+            console.warn("Could not read the title bar setting:", error.message);
+          return false;
+        },
+      );
+      createWindow(
+        !pendingMailtoLinks.length && startup.shouldHide(process.argv),
+        savedWindow,
+      );
+      inboxWatchers.reconcile(accounts);
       setInterval(flushOutbox, 15000).unref();
       void flushOutbox();
     })

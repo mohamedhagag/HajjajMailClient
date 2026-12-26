@@ -142,7 +142,7 @@ function taskUrl(...segments) {
 }
 
 async function taskLists(token) {
-  return pages(token, taskUrl("users", "@me", "lists"));
+  return pages(token, new URL("users/@me/lists", api.tasks));
 }
 
 function tasks(token, listId) {

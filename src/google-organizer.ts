@@ -8,6 +8,7 @@ import {
   type Account,
   type Collection,
   type GoogleService,
+  type HiddenResources,
   type Item,
 } from "./data";
 
@@ -239,6 +240,9 @@ async function discover(
       "Google Contacts",
       true,
     );
+    if (ignored.includes(collectionKey(collection))) {
+      return { collections: [collection], items: [] };
+    }
     const people = await bridge.googleOrganizer<Contact[]>(
       service,
       "list",
@@ -299,7 +303,7 @@ async function discover(
 export function useGoogleOrganizer(
   accounts: Account[],
   month: Date,
-  ignored: string[],
+  hidden: HiddenResources,
 ) {
   const [snapshots, setSnapshots] = useState(() =>
     stored<Record<string, Snapshot>>("googleOrganizer", {}),
@@ -325,7 +329,7 @@ export function useGoogleOrganizer(
     async (
       only: GoogleService | undefined,
       range: { start: string; end: string },
-      ignored: string[],
+      hidden: HiddenResources,
     ) => {
       const jobs = enabled.filter((job) => !only || job.service === only);
       if (!jobs.length) return;
@@ -335,7 +339,12 @@ export function useGoogleOrganizer(
           const revision = (revisions.current.get(key) || 0) + 1;
           revisions.current.set(key, revision);
           try {
-            const result = await discover(account, service, ignored, range);
+            const result = await discover(
+              account,
+              service,
+              hidden[service],
+              range,
+            );
             if (revisions.current.get(key) !== revision) return;
             setSnapshots((current) => ({ ...current, [key]: result }));
             setIssues((current) => {
@@ -360,17 +369,28 @@ export function useGoogleOrganizer(
     [enabled],
   );
   const sync = useCallback(
-    (service?: GoogleService) => refresh(service, range, ignored),
-    [refresh, range, ignored],
+    (service?: GoogleService) => refresh(service, range, hidden),
+    [refresh, range, hidden],
   );
 
+  const { calendar, contacts, tasks } = hidden;
   useEffect(() => {
-    void refresh("calendar", range, ignored);
-  }, [refresh, range, ignored]);
+    void refresh("calendar", range, { calendar, contacts: [], tasks: [] });
+  }, [refresh, range, calendar]);
   useEffect(() => {
-    void refresh("contacts", { start: "", end: "" }, []);
-    void refresh("tasks", { start: "", end: "" }, []);
-  }, [refresh]);
+    void refresh(
+      "contacts",
+      { start: "", end: "" },
+      { calendar: [], contacts, tasks: [] },
+    );
+  }, [refresh, contacts]);
+  useEffect(() => {
+    void refresh(
+      "tasks",
+      { start: "", end: "" },
+      { calendar: [], contacts: [], tasks },
+    );
+  }, [refresh, tasks]);
   useEffect(() => {
     const timer = window.setInterval(() => void sync(), 5 * 60_000);
     return () => window.clearInterval(timer);

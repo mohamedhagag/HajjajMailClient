@@ -1,5 +1,10 @@
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
+import { Extension } from "@tiptap/core";
+import type { Node as EditorNode } from "@tiptap/pm/model";
+import { Plugin } from "@tiptap/pm/state";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import StarterKit from "@tiptap/starter-kit";
+import { TableKit } from "@tiptap/extension-table";
 import { useState } from "react";
 import {
   Link2,
@@ -12,21 +17,76 @@ import {
   Quote,
   Undo2,
   Redo2,
+  PilcrowLeft,
+  PilcrowRight,
+  WholeWord,
+  Grid3x3,
 } from "lucide-react";
 import type { Draft } from "./data";
+import { composerFontSize, FontSizeSelect } from "./composer-font-size";
+
+const cellStyle =
+  "border: 1px solid #a3a0ad; padding: 6px 8px; vertical-align: top;";
+
+const AutomaticParagraphDirection = Extension.create({
+  name: "automaticParagraphDirection",
+  addProseMirrorPlugins() {
+    const cached = new WeakMap<EditorNode, "rtl" | "ltr">();
+    const probe = document.createElement("textarea");
+    probe.hidden = true;
+    probe.dir = "auto";
+    return [
+      new Plugin({
+        props: {
+          decorations(state) {
+            const decorations: Decoration[] = [];
+            state.doc.descendants((node, position) => {
+              if (node.type.name !== "paragraph" || node.attrs.dir !== "auto")
+                return;
+              let direction = cached.get(node);
+              if (!direction) {
+                const content = node.textContent;
+                if (!content) return;
+                // Resolve first-strong direction even when Chromium keeps a stale
+                // direction on a contenteditable paragraph after its text changes.
+                probe.value = content;
+                if (!probe.isConnected) document.body.append(probe);
+                direction = probe.matches(":dir(rtl)") ? "rtl" : "ltr";
+                cached.set(node, direction);
+              }
+              decorations.push(
+                Decoration.node(position, position + node.nodeSize, {
+                  style: `direction: ${direction};`,
+                }),
+              );
+            });
+            probe.remove();
+            return DecorationSet.create(state.doc, decorations);
+          },
+        },
+      }),
+    ];
+  },
+});
 
 export function RichComposer({
   draft,
   onChange,
+  onFontSizeChange,
 }: {
   draft: Draft;
   onChange: (body: string, html?: string) => void;
+  onFontSizeChange: (size: number) => void;
 }) {
+  const fontSize = composerFontSize(draft.fontSize);
   const [editingLink, setEditingLink] = useState(false);
+  const [editingTable, setEditingTable] = useState(false);
   const [link, setLink] = useState("");
   const [linkError, setLinkError] = useState("");
   const editor = useEditor({
+    textDirection: "auto",
     extensions: [
+      AutomaticParagraphDirection,
       StarterKit.configure({
         link: {
           openOnClick: false,
@@ -37,6 +97,11 @@ export function RichComposer({
         codeBlock: false,
         heading: false,
         horizontalRule: false,
+      }),
+      TableKit.configure({
+        table: { HTMLAttributes: { style: "border-collapse: collapse;" } },
+        tableCell: { HTMLAttributes: { style: cellStyle } },
+        tableHeader: { HTMLAttributes: { style: cellStyle } },
       }),
     ],
     content:
@@ -58,11 +123,18 @@ export function RichComposer({
         "data-placeholder": "Write your message…",
       },
     },
-    onUpdate: ({ editor }) =>
+    onUpdate: ({ editor }) => {
+      const { firstChild, childCount } = editor.state.doc;
+      const emptyDefault =
+        editor.isEmpty &&
+        childCount === 1 &&
+        firstChild?.type.name === "paragraph" &&
+        firstChild.attrs.dir === "auto";
       onChange(
         editor.getText({ blockSeparator: "\n" }),
-        editor.isEmpty ? undefined : editor.getHTML(),
-      ),
+        emptyDefault ? undefined : editor.getHTML(),
+      );
+    },
   });
   const active = useEditorState({
     editor,
@@ -74,6 +146,10 @@ export function RichComposer({
       bulleted: editor?.isActive("bulletList"),
       numbered: editor?.isActive("orderedList"),
       quote: editor?.isActive("blockquote"),
+      direction: editor?.state.selection.$from.parent.attrs.dir,
+      table: editor?.isActive("table"),
+      mergeCells: editor?.can().mergeCells(),
+      splitCell: editor?.can().splitCell(),
     }),
   });
   if (!editor) return null;
@@ -143,7 +219,7 @@ export function RichComposer({
     try {
       const url = new URL(link.trim());
       if (
-        !["https:", "http:", "mailto:"].includes(url.protocol) ||
+        !["https:", "http:", "mailto:", "tel:", "sms:"].includes(url.protocol) ||
         url.username ||
         url.password
       )
@@ -168,12 +244,72 @@ export function RichComposer({
       }
       setEditingLink(false);
     } catch {
-      setLinkError("Enter an https, http, or mailto link.");
+      setLinkError("Enter an HTTP, HTTPS, mailto, tel, or sms link.");
     }
   }
+  const tableActions = [
+    {
+      label: "Rows",
+      actions: [
+        {
+          label: "Insert row above",
+          run: () => editor.chain().focus().addRowBefore().run(),
+        },
+        {
+          label: "Insert row below",
+          run: () => editor.chain().focus().addRowAfter().run(),
+        },
+        {
+          label: "Delete row",
+          run: () => editor.chain().focus().deleteRow().run(),
+        },
+      ],
+    },
+    {
+      label: "Columns",
+      actions: [
+        {
+          label: "Insert column before",
+          run: () => editor.chain().focus().addColumnBefore().run(),
+        },
+        {
+          label: "Insert column after",
+          run: () => editor.chain().focus().addColumnAfter().run(),
+        },
+        {
+          label: "Delete column",
+          run: () => editor.chain().focus().deleteColumn().run(),
+        },
+      ],
+    },
+    {
+      label: "Cells",
+      actions: [
+        {
+          label: "Toggle header row",
+          run: () => editor.chain().focus().toggleHeaderRow().run(),
+        },
+        {
+          label: "Merge cells",
+          disabled: !active?.mergeCells,
+          run: () => editor.chain().focus().mergeCells().run(),
+        },
+        {
+          label: "Split cell",
+          disabled: !active?.splitCell,
+          run: () => editor.chain().focus().splitCell().run(),
+        },
+      ],
+    },
+  ];
   return (
     <div className="rich-compose">
       <div className="format-bar" role="group" aria-label="Message formatting">
+        <FontSizeSelect
+          label="Message font size"
+          value={fontSize}
+          onChange={onFontSizeChange}
+        />
         {tools.map(({ label, icon: Icon, pressed, perform }) => (
           <button
             key={label}
@@ -188,6 +324,61 @@ export function RichComposer({
             <Icon size={16} />
           </button>
         ))}
+        <div
+          className="format-direction"
+          role="group"
+          aria-label="Text direction"
+        >
+          {(
+            [
+              {
+                direction: "auto",
+                label: "Auto",
+                title: "Detect text direction automatically",
+                icon: WholeWord,
+              },
+              {
+                direction: "ltr",
+                label: "LTR",
+                title: "Left to right",
+                icon: PilcrowRight,
+              },
+              {
+                direction: "rtl",
+                label: "RTL",
+                title: "Right to left",
+                icon: PilcrowLeft,
+              },
+            ] as const
+          ).map(({ direction, label, title, icon: Icon }) => (
+            <button
+              key={direction}
+              type="button"
+              className={`tool format-labelled ${active?.direction === direction ? "format-active" : ""}`}
+              aria-pressed={active?.direction === direction}
+              title={title}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() =>
+                editor.chain().focus().setTextDirection(direction).run()
+              }
+            >
+              <Icon size={16} /> {label}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="tool format-labelled"
+          aria-expanded={editingTable}
+          title="Table actions"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            setEditingLink(false);
+            setEditingTable(!editingTable);
+          }}
+        >
+          <Grid3x3 size={16} /> Table
+        </button>
         <button
           type="button"
           className="tool"
@@ -196,6 +387,7 @@ export function RichComposer({
           aria-expanded={editingLink}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => {
+            setEditingTable(false);
             setLink(String(editor.getAttributes("link").href || ""));
             setLinkError("");
             setEditingLink(!editingLink);
@@ -204,6 +396,59 @@ export function RichComposer({
           <Link2 size={16} />
         </button>
       </div>
+      {editingTable && (
+        <div className="format-table" role="group" aria-label="Table actions">
+          {active?.table ? (
+            <>
+              {tableActions.map((group) => (
+                <div
+                  key={group.label}
+                  className="format-table-group"
+                  role="group"
+                  aria-label={group.label}
+                >
+                  <strong>{group.label}</strong>
+                  {group.actions.map(({ label, disabled, run }) => (
+                    <button
+                      key={label}
+                      type="button"
+                      className="quiet"
+                      disabled={disabled}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={run}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              ))}
+              <button
+                type="button"
+                className="quiet danger"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => editor.chain().focus().deleteTable().run()}
+              >
+                Delete table
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="quiet"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() =>
+                editor
+                  .chain()
+                  .focus()
+                  .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
+                  .run()
+              }
+            >
+              Insert 3 × 3 table
+            </button>
+          )}
+        </div>
+      )}
       {editingLink && (
         <div className="format-link">
           <input
@@ -240,7 +485,7 @@ export function RichComposer({
           )}
         </div>
       )}
-      <EditorContent editor={editor} />
+      <EditorContent editor={editor} style={{ fontSize }} />
     </div>
   );
 }

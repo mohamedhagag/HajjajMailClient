@@ -3,6 +3,7 @@ use anyhow::{Context, Result, bail};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use imap::{
     Authenticator, Client, Session,
+    extensions::idle::WaitOutcome,
     types::{Flag, NameAttribute},
 };
 use lettre::{
@@ -78,6 +79,26 @@ pub fn session(account: &Value, password: &str) -> Result<Session<TlsStream<TcpS
     }
 }
 
+pub fn watch_inbox(
+    account: &Value,
+    password: &str,
+    mut event: impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    let mut connection = session(account, password)?;
+    if !connection.capabilities()?.has_str("IDLE") {
+        event("unsupported")?;
+        return Ok(());
+    }
+    connection.examine("INBOX")?;
+    loop {
+        let idle = connection.idle()?;
+        event("listening")?;
+        if idle.wait_with_timeout(Duration::from_secs(27 * 60))? == WaitOutcome::MailboxChanged {
+            event("changed")?;
+        }
+    }
+}
+
 fn calendar_part(message: &mail_parser::Message<'_>) -> Option<String> {
     message.parts.iter().find_map(|part| {
         let content = part.content_type()?;
@@ -106,6 +127,9 @@ pub fn folders(account: &Value, password: &str) -> Result<Value> {
     }).collect::<Vec<_>>();
     Ok(json!(folders))
 }
+
+const PREVIEW_LIMIT: usize = 98_304;
+const BODY_CACHE_VERSION: u8 = 1;
 
 pub fn sync(
     account: &Value,
@@ -142,7 +166,7 @@ pub fn sync(
             .map(u32::to_string)
             .collect::<Vec<_>>()
             .join(",");
-        for item in connection.uid_fetch(set, "(UID FLAGS)")?.iter() {
+        for item in connection.uid_fetch(set, "(UID FLAGS RFC822.SIZE)")?.iter() {
             let Some(uid) = item.uid else { continue };
             if let Some(mut message) = cached
                 .remove(&uid)
@@ -150,7 +174,15 @@ pub fn sync(
             {
                 let seen = item.flags().contains(&Flag::Seen);
                 let starred = item.flags().contains(&Flag::Flagged);
-                if message["read"] != seen || message["starred"] != starred {
+                let upgrade = message["bodyVersion"] != BODY_CACHE_VERSION;
+                if upgrade {
+                    message["bodyVersion"] = json!(BODY_CACHE_VERSION);
+                    if item.size.is_some_and(|size| size as usize > PREVIEW_LIMIT) {
+                        // Older versions cached the full plain text without its HTML alternative.
+                        message["truncated"] = json!(true);
+                    }
+                }
+                if upgrade || message["read"] != seen || message["starred"] != starred {
                     message["read"] = json!(seen);
                     message["starred"] = json!(starred);
                     messages.push(message);
@@ -168,7 +200,10 @@ pub fn sync(
             .collect::<Vec<_>>()
             .join(",");
         for item in connection
-            .uid_fetch(set, "(UID FLAGS RFC822.SIZE BODY.PEEK[]<0.98304>)")?
+            .uid_fetch(
+                set,
+                format!("(UID FLAGS RFC822.SIZE BODY.PEEK[]<0.{PREVIEW_LIMIT}>)"),
+            )?
             .iter()
         {
             let Some(uid) = item.uid else { continue };
@@ -206,6 +241,10 @@ pub fn sync(
                 .attachments()
                 .map(|part| part.attachment_name().unwrap_or("Attachment").to_owned())
                 .collect::<Vec<_>>();
+            let html = html_body(&message);
+            let truncated = item.size.map_or(body.len() >= PREVIEW_LIMIT, |size| {
+                size as usize > body.len()
+            });
             messages.push(json!({
                 "id": format!("{}:{folder}:{validity}:{uid}", required(account, "id")?),
                 "uid": uid, "folder": folder, "from": sender, "address": address,
@@ -213,8 +252,10 @@ pub fn sync(
                 "references": message.references().as_text_list().map(|values| values.iter().map(|value| value.as_ref()).collect::<Vec<_>>()).unwrap_or_default(),
                 "subject": message.subject().unwrap_or("(No subject)"),
                 "date": message.date().and_then(|date| chrono::DateTime::from_timestamp(date.to_timestamp(),0)).map(|date| date.to_rfc3339()).unwrap_or_default(),
-                "body": text, "html": html_body(&message), "preview": preview, "files": files, "calendar": calendar_part(&message),
-                "truncated": item.size.is_some_and(|size| size as usize > body.len()),
+                "body": text, "html": html, "preview": preview, "files": files, "calendar": calendar_part(&message),
+                "inlineImages": (!truncated).then(|| inline_images(&message, html)).flatten(),
+                "bodyVersion": BODY_CACHE_VERSION,
+                "truncated": truncated,
                 "read": item.flags().contains(&Flag::Seen),
                 "starred": item.flags().contains(&Flag::Flagged),
             }));
@@ -267,13 +308,16 @@ pub fn message_action(
                 connection.uid_expunge(uid.to_string())?;
             }
         }
-        "attachment" => {
+        "attachment" | "message_source" => {
             let items =
                 connection.uid_fetch(uid.to_string(), "(RFC822.SIZE BODY.PEEK[]<0.26214401>)")?;
             let item = items.iter().next().context("Message is unavailable")?;
             let body = item.body().context("Message is unavailable")?;
             if body.len() > 26_214_400 {
                 bail!("This message exceeds the 25 MiB download limit.");
+            }
+            if command == "message_source" {
+                return Ok(json!(String::from_utf8_lossy(body)));
             }
             let message = MessageParser::default()
                 .parse(body)
@@ -287,8 +331,11 @@ pub fn message_action(
                     json!({"name": part.attachment_name().unwrap_or("attachment"), "data": STANDARD.encode(part.contents())}),
                 );
             }
+            let html = html_body(&message);
             return Ok(json!({
-                "body": message.body_text(0).map(|text| text.into_owned()).unwrap_or_default(), "html": html_body(&message), "calendar": calendar_part(&message),
+                "body": message.body_text(0).map(|text| text.into_owned()).unwrap_or_default(), "html": html, "calendar": calendar_part(&message),
+                "inlineImages": inline_images(&message, html),
+                "bodyVersion": BODY_CACHE_VERSION, "truncated": false,
                 "files": message.attachments().map(|part| part.attachment_name().unwrap_or("Attachment")).collect::<Vec<_>>()
             }));
         }
@@ -298,10 +345,57 @@ pub fn message_action(
 }
 
 fn html_body<'a>(message: &'a mail_parser::Message<'_>) -> Option<&'a str> {
-    message.html_part(0).and_then(|part| match &part.body {
-        mail_parser::PartType::Html(html) => Some(html.as_ref()),
-        _ => None,
+    (0..message.html_body_count()).find_map(|index| {
+        let part = message.html_part(index as u32)?;
+        match &part.body {
+            mail_parser::PartType::Html(html) if !html.trim().is_empty() => Some(html.as_ref()),
+            _ => None,
+        }
     })
+}
+
+fn inline_images(
+    message: &mail_parser::Message<'_>,
+    html: Option<&str>,
+) -> Option<HashMap<String, String>> {
+    if !html?
+        .as_bytes()
+        .windows(4)
+        .any(|part| part.eq_ignore_ascii_case(b"cid:"))
+    {
+        return None;
+    }
+    let mut images = HashMap::new();
+    let mut remaining = 4 * 1024 * 1024;
+    for part in &message.parts {
+        let (Some(id), Some(content)) = (part.content_id(), part.content_type()) else {
+            continue;
+        };
+        let id = id.trim().trim_matches(['<', '>']);
+        let data = part.contents();
+        let Some(
+            subtype @ ("png" | "jpeg" | "gif" | "webp" | "avif" | "bmp" | "x-icon"
+            | "vnd.microsoft.icon"),
+        ) = content.subtype()
+        else {
+            continue;
+        };
+        if id.is_empty()
+            || content.ctype() != "image"
+            || part.is_encoding_problem
+            || data.is_empty()
+            || data.len() > remaining
+            || images.contains_key(id)
+        {
+            continue;
+        }
+        remaining -= data.len();
+        images.insert(
+            id.to_owned(),
+            format!("data:image/{subtype};base64,{}", STANDARD.encode(data)),
+        );
+    }
+    Some(images)
 }
 
 pub fn build_message(

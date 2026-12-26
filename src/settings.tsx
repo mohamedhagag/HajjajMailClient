@@ -10,11 +10,19 @@ import {
   Monitor,
   Moon,
   Plus,
+  Power,
   Server,
   Sun,
   UsersRound,
 } from "lucide-react";
+import { ColorPicker } from "./color-picker";
+import { FontSizeSelect } from "./composer-font-size";
 import { Avatar, Modal, type Theme } from "./components";
+import {
+  EntityColorPicker,
+  entityStyle,
+  type EntityColors,
+} from "./entity-colors";
 import {
   davEndpoint,
   davKinds,
@@ -23,6 +31,8 @@ import {
   hasDav,
   type Account,
   type Collection,
+  type StartupStatus,
+  type TitleBarStatus,
 } from "./data";
 
 const sections = [
@@ -30,6 +40,7 @@ const sections = [
   { id: "dav", label: "DAV resources", icon: Network },
   { id: "appearance", label: "Appearance", icon: Sun },
   { id: "notifications", label: "Notifications", icon: Bell },
+  { id: "startup", label: "Startup", icon: Power },
   { id: "images", label: "Email images", icon: Image },
 ] as const;
 type Section = (typeof sections)[number]["id"];
@@ -62,13 +73,24 @@ type SettingsProps = {
   startWithAddAccount: boolean;
   theme: Theme;
   setTheme: (theme: Theme) => void;
+  titleBar: TitleBarStatus | null;
+  setTitleBar: (status: TitleBarStatus) => void;
+  defaultFontSize: number;
+  setDefaultFontSize: (size: number) => void;
+  workspaceIconsOnly: boolean;
+  setWorkspaceIconsOnly: (enabled: boolean) => void;
   accentColor: string;
   setAccentColor: (color: string) => void;
+  backgroundColor: string;
+  setBackgroundColor: (color: string) => void;
   notifications: boolean;
   setNotifications: (enabled: boolean) => void;
+  loadRemoteImages: boolean;
+  setLoadRemoteImages: (enabled: boolean) => void;
   trustedImageSenders: string[];
   removeTrustedImageSender: (address: string) => void;
   accounts: Account[];
+  accountColors: EntityColors;
   setAccounts: (accounts: Account[], davAccountId?: string) => void;
   davCollections: Collection[];
   davSyncing: boolean;
@@ -78,6 +100,7 @@ type SettingsProps = {
 
 export function SettingsDialog(props: SettingsProps) {
   const [section, setSection] = useState<Section>("accounts");
+  const [savingTitleBar, setSavingTitleBar] = useState(false);
   return (
     <Modal title="Settings" onClose={props.close} className="settings-modal">
       <div className="settings-layout">
@@ -162,20 +185,96 @@ export function SettingsDialog(props: SettingsProps) {
                       {name}
                     </button>
                   ))}
-                  <label className="accent-swatch accent-picker">
-                    <input
-                      type="color"
-                      value={
-                        props.accentColor || accents[0].preview || "#5c49bd"
-                      }
-                      onChange={(event) =>
-                        props.setAccentColor(event.target.value)
-                      }
-                    />
-                    Custom color
-                  </label>
+                  <ColorPicker
+                    label="Custom color"
+                    value={props.accentColor || accents[0].preview || "#5c49bd"}
+                    onChange={props.setAccentColor}
+                    showLabel
+                  />
                 </div>
               </fieldset>
+              <div className="setting-row">
+                <label htmlFor="app-background-color">
+                  <strong>App background color</strong>
+                  <small>Tint the app surfaces in light and dark mode.</small>
+                </label>
+                <div className="background-color-actions">
+                  {props.backgroundColor && (
+                    <button
+                      type="button"
+                      className="quiet"
+                      onClick={() => props.setBackgroundColor("")}
+                    >
+                      Reset background
+                    </button>
+                  )}
+                  <ColorPicker
+                    id="app-background-color"
+                    label="Choose background color"
+                    value={
+                      props.backgroundColor ||
+                      getComputedStyle(document.documentElement)
+                        .getPropertyValue("--theme-shell")
+                        .trim()
+                    }
+                    onChange={props.setBackgroundColor}
+                    showLabel
+                  />
+                </div>
+              </div>
+              <div className="setting-row">
+                <label htmlFor="default-composer-font-size">
+                  <strong>Default composer font size</strong>
+                  <small>Applies when you open a new message.</small>
+                </label>
+                <FontSizeSelect
+                  id="default-composer-font-size"
+                  label="Default composer font size"
+                  value={props.defaultFontSize}
+                  onChange={props.setDefaultFontSize}
+                />
+              </div>
+              <div className="setting-row">
+                <label htmlFor="hide-title-bar">
+                  <strong>Hide title bar</strong>
+                  <small>Applies after restarting the desktop app.</small>
+                </label>
+                <input
+                  id="hide-title-bar"
+                  type="checkbox"
+                  role="switch"
+                  checked={props.titleBar?.hidden ?? false}
+                  disabled={!props.titleBar || savingTitleBar}
+                  onChange={async (event) => {
+                    if (!desktop) return;
+                    setSavingTitleBar(true);
+                    try {
+                      props.setTitleBar(await desktop.setTitleBarHidden(event.currentTarget.checked));
+                    } catch (reason) {
+                      props.feedback(describeError(reason));
+                    } finally {
+                      setSavingTitleBar(false);
+                    }
+                  }}
+                />
+              </div>
+              <div className="setting-row">
+                <label htmlFor="workspace-icons-only">
+                  <strong>Show workspace icons only</strong>
+                  <small>
+                    Hide the labels for Mail, Calendar, Contacts, and Tasks.
+                  </small>
+                </label>
+                <input
+                  id="workspace-icons-only"
+                  type="checkbox"
+                  role="switch"
+                  checked={props.workspaceIconsOnly}
+                  onChange={(event) =>
+                    props.setWorkspaceIconsOnly(event.target.checked)
+                  }
+                />
+              </div>
             </section>
           )}
           {section === "notifications" && (
@@ -223,13 +322,25 @@ export function SettingsDialog(props: SettingsProps) {
               </button>
             </section>
           )}
+          {section === "startup" && <StartupSettings />}
           {section === "images" && (
             <section>
               <h3>Email images</h3>
-              <p className="settings-description">
-                Remote images are blocked unless you allow them in an email or
-                trust its sender.
-              </p>
+              <div className="setting-row">
+                <label htmlFor="load-remote-images">
+                  <strong>Show remote images automatically</strong>
+                  <small>Load images from all senders when you open a message.</small>
+                </label>
+                <input
+                  id="load-remote-images"
+                  type="checkbox"
+                  role="switch"
+                  checked={props.loadRemoteImages}
+                  onChange={(event) =>
+                    props.setLoadRemoteImages(event.currentTarget.checked)
+                  }
+                />
+              </div>
               <div className="settings-list" aria-label="Trusted senders">
                 {props.trustedImageSenders.length ? (
                   props.trustedImageSenders.map((address) => (
@@ -254,6 +365,74 @@ export function SettingsDialog(props: SettingsProps) {
         </div>
       </div>
     </Modal>
+  );
+}
+
+function StartupSettings() {
+  const [status, setStatus] = useState<StartupStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    if (!desktop) setStatus({ available: false, enabled: false });
+    else {
+      void desktop
+        .startupStatus()
+        .then((next) => {
+          if (active) setStatus(next);
+        })
+        .catch((reason) => {
+          if (active) setError(describeError(reason));
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function setEnabled(enabled: boolean) {
+    if (!desktop || !status?.available || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      setStatus(await desktop.setStartup(enabled));
+    } catch (reason) {
+      setError(describeError(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section>
+      <h3>Startup</h3>
+      <div className="setting-row">
+        <label htmlFor="start-on-login">
+          <strong>Start on login</strong>
+          <small>
+            Launch Hajjaj Mail in the tray when you sign in to your computer.
+          </small>
+        </label>
+        <input
+          id="start-on-login"
+          type="checkbox"
+          role="switch"
+          disabled={!status?.available || busy}
+          checked={status?.enabled ?? false}
+          onChange={(event) => void setEnabled(event.target.checked)}
+        />
+      </div>
+      {status?.available === false && (
+        <p className="settings-description">
+          Available in the packaged desktop app.
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+    </section>
   );
 }
 
@@ -324,12 +503,17 @@ function DavResources({
 
 function Accounts({
   accounts,
+  accountColors,
   setAccounts,
   feedback,
   startWithAddAccount,
 }: Pick<
   SettingsProps,
-  "accounts" | "setAccounts" | "feedback" | "startWithAddAccount"
+  | "accounts"
+  | "accountColors"
+  | "setAccounts"
+  | "feedback"
+  | "startWithAddAccount"
 >) {
   const [choosing, setChoosing] = useState(startWithAddAccount);
   const [editing, setEditing] = useState<Account | null>(null);
@@ -581,6 +765,16 @@ function Accounts({
                     </>
                   )}
                 </div>
+                {existing && (
+                  <div className="account-color-setting">
+                    <span>Account color</span>
+                    <EntityColorPicker
+                      name={editing.name || editing.email}
+                      id={editing.id}
+                      colors={accountColors}
+                    />
+                  </div>
+                )}
               </fieldset>
               {editing.provider ? (
                 <p className="settings-description">
@@ -830,6 +1024,7 @@ function Accounts({
               className="account-link"
               type="button"
               key={account.id}
+              style={entityStyle(accountColors.color(account.id))}
               onClick={() => openEditor(account)}
             >
               <Avatar name={account.name} size={35} />

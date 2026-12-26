@@ -1,4 +1,14 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import { createRoot } from "react-dom/client";
 import {
   Archive,
@@ -11,11 +21,18 @@ import {
   ChevronRight,
   CircleHelp,
   ClipboardPlus,
+  CodeXml,
+  Copy,
   Ellipsis,
+  ExternalLink,
   Forward,
   Inbox,
   Mail,
   MailOpen,
+  Layers,
+  Minus,
+  PanelLeftClose,
+  PanelLeftOpen,
   Paperclip,
   PencilLine,
   Plus,
@@ -24,6 +41,7 @@ import {
   ReplyAll,
   Search,
   Settings,
+  Square,
   Star,
   Trash2,
   X,
@@ -33,6 +51,9 @@ import "@fontsource-variable/manrope";
 import {
   Account,
   Collection,
+  collectionSupports,
+  type HiddenResources,
+  type GoogleService,
   dayKey,
   davEndpoint,
   davKind,
@@ -41,11 +62,15 @@ import {
   type DavKind,
   describeError,
   desktop,
+  type DesktopAction,
   Draft,
   draftBlank,
   Folder,
   Item,
   Mail as Message,
+  type MailNotificationTarget,
+  type TitleBarAction,
+  type TitleBarStatus,
   messageTime,
   persist,
   RemoteItem,
@@ -61,6 +86,7 @@ import {
   Help,
   ItemEditor,
   mark,
+  Modal,
   mod,
   Organizer,
   primary,
@@ -80,8 +106,17 @@ import {
   type ResponseStatus,
 } from "./invitations";
 import { SettingsDialog } from "./settings";
+import { ComposerWindow } from "./composer-window";
+import { composedHtml, composerFontSize } from "./composer-font-size";
 import { Outbox } from "./outbox";
-import { MailBody } from "./mail-body";
+import { draftFromMailto, MailBody, type MessageContentMenu } from "./mail-body";
+import { MessageListDivider } from "./message-list-divider";
+import {
+  entityStyle,
+  localCalendarKey,
+  useEntityColors,
+} from "./entity-colors";
+import { ContextMenu, type MenuAction, type MenuRequest } from "./context-menu";
 import { collectionKey, useGoogleOrganizer } from "./google-organizer";
 import type { OutboxEntry } from "./data";
 import { calendarOccurrences, readItem, writeItem } from "./organizer";
@@ -108,15 +143,105 @@ const labels: Record<string, string> = {
 };
 const stylesFor = (name: string) =>
   folderIcons[name as keyof typeof folderIcons] || Inbox;
+const messageSortOptions = {
+  newest: "Newest first",
+  oldest: "Oldest first",
+  senderAsc: "Sender A–Z",
+  senderDesc: "Sender Z–A",
+  subjectAsc: "Subject A–Z",
+  subjectDesc: "Subject Z–A",
+} as const;
+type MessageSort = keyof typeof messageSortOptions;
+const messageCollator = new Intl.Collator(undefined, {
+  sensitivity: "base",
+  numeric: true,
+});
+
+function compareMessageDates(a: Message, b: Message, direction = -1) {
+  const left = Date.parse(a.date);
+  const right = Date.parse(b.date);
+  if (Number.isNaN(left)) return Number.isNaN(right) ? 0 : 1;
+  return Number.isNaN(right) ? -1 : direction * (left - right);
+}
+
+function compareMessages(a: Message, b: Message, order: MessageSort) {
+  if (order === "oldest" || order === "newest")
+    return compareMessageDates(a, b, order === "oldest" ? 1 : -1);
+  const sender = order === "senderAsc" || order === "senderDesc";
+  const direction = order.endsWith("Desc") ? -1 : 1;
+  return (
+    direction *
+      messageCollator.compare(
+        sender ? a.from || a.address : a.subject,
+        sender ? b.from || b.address : b.subject,
+      ) || compareMessageDates(a, b)
+  );
+}
 
 function App() {
   const [theme, setTheme] = useState<Theme>(() => stored("theme", "system"));
+  const [titleBar, setTitleBar] = useState<TitleBarStatus | null>(null);
+  useEffect(() => {
+    void desktop?.titleBarStatus?.().then(setTitleBar).catch(() => {});
+    return desktop?.onWindowMaximized?.((maximized) => {
+      setTitleBar((current) => current && { ...current, maximized });
+    });
+  }, []);
+  const [defaultFontSize, setDefaultFontSize] = useState(() =>
+    composerFontSize(stored("composerFontSize", null)),
+  );
+  const [workspaceIconsOnly, setWorkspaceIconsOnly] = useState(() =>
+    stored("workspaceIconsOnly", false),
+  );
+  const [sidebarPreference, setSidebarPreference] = useState(() =>
+    stored<boolean | null>("sidebarCollapsed", null),
+  );
+  const [narrowSidebar, setNarrowSidebar] = useState(
+    () => window.matchMedia("(max-width: 940px)").matches,
+  );
+  const sidebarCollapsed = sidebarPreference ?? narrowSidebar;
+  const sidebarToggleLabel = sidebarCollapsed
+    ? "Expand sidebar"
+    : "Collapse sidebar";
+  const [contextMenu, setContextMenu] = useState<MenuRequest | null>(null);
+  const [messageSource, setMessageSource] = useState<Message | null>(null);
+  const closeContextMenu = useCallback(() => setContextMenu(null), []);
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 940px)");
+    const change = () => setNarrowSidebar(media.matches);
+    media.addEventListener("change", change);
+    return () => media.removeEventListener("change", change);
+  }, []);
+  useEffect(() => {
+    persist("workspaceIconsOnly", workspaceIconsOnly);
+  }, [workspaceIconsOnly]);
+  useEffect(() => {
+    persist("sidebarCollapsed", sidebarPreference);
+  }, [sidebarPreference]);
   const [accentColor, setAccentColor] = useState(() => {
     const saved = stored("accentColor", "");
     return /^#[0-9a-f]{6}$/i.test(saved) ? saved : "";
   });
+  const [backgroundColor, setBackgroundColor] = useState(() => {
+    const saved = stored("backgroundColor", "");
+    return /^#[0-9a-f]{6}$/i.test(saved) ? saved : "";
+  });
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia("(prefers-color-scheme: dark)").matches,
+  );
+  const darkReader = theme === "dark" || (theme === "system" && systemDark);
+  useEffect(() => {
+    const scheme = window.matchMedia("(prefers-color-scheme: dark)");
+    const update = () => setSystemDark(scheme.matches);
+    update();
+    scheme.addEventListener("change", update);
+    return () => scheme.removeEventListener("change", update);
+  }, []);
   const [notifications, setNotifications] = useState(() =>
     stored("notifications", true),
+  );
+  const [loadRemoteImages, setLoadRemoteImages] = useState(
+    () => stored<boolean>("loadRemoteImages", false) === true,
   );
   const [trustedImageSenders, setTrustedImageSenders] = useState(() =>
     stored<string[]>("trustedImageSenders", []),
@@ -135,7 +260,14 @@ function App() {
   const [view, setView] = useState<View>("mail");
   const [folder, setFolder] = useState("INBOX");
   const [accountId, setAccountId] = useState("");
-  const [filter, setFilter] = useState("All messages");
+  const [filter, setFilter] = useState("Unread");
+  const [messageSort, setMessageSort] = useState<MessageSort>(() => {
+    const saved = stored<string>("messageSort", "newest");
+    return Object.hasOwn(messageSortOptions, saved)
+      ? (saved as MessageSort)
+      : "newest";
+  });
+  const groupMessagesByDay = messageSort === "newest" || messageSort === "oldest";
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
   const [selected, setSelected] = useState<string | null>(null);
@@ -144,6 +276,7 @@ function App() {
     stored("drafts", []),
   );
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [pendingMailtoLinks, setPendingMailtoLinks] = useState<string[]>([]);
   const [sendError, setSendError] = useState("");
   const [outbox, setOutbox] = useState<OutboxEntry[]>([]);
   useEffect(() => {
@@ -169,6 +302,7 @@ function App() {
     };
   }, []);
   const [draftId, setDraftId] = useState("");
+  const composerWindow = useRef<Window | null>(null);
   const [dialog, setDialog] = useState<
     "settings" | "add-account" | "help" | null
   >(null);
@@ -184,24 +318,50 @@ function App() {
     stored<Collection[]>("collections", []),
   );
   const [calendarMonth, setCalendarMonth] = useState(() => new Date());
-  const [ignoredCalendars, setIgnoredCalendars] = useState(() =>
-    stored<string[]>("ignoredCalendars", []),
+  const [hiddenResources, setHiddenResources] = useState<HiddenResources>(() =>
+    stored("hiddenResources", {
+      calendar: stored<string[]>("ignoredCalendars", []),
+      contacts: [],
+      tasks: [],
+    }),
   );
-  const google = useGoogleOrganizer(accounts, calendarMonth, ignoredCalendars);
+  const google = useGoogleOrganizer(accounts, calendarMonth, hiddenResources);
   const allCollections = [...collections, ...google.collections].filter(
     (collection) =>
       accounts.some((account) => account.id === collection.accountId),
   );
-  const ignored = (collection: Collection) =>
-    ignoredCalendars.includes(collectionKey(collection));
-  const setCalendarVisible = (collection: Collection, visible: boolean) => {
+  const accountColors = useEntityColors(
+    "accountColors",
+    accounts.map((account) => account.id),
+  );
+  const calendars = allCollections.filter(
+    (collection) => collection.kind === "calendar",
+  );
+  const calendarColors = useEntityColors("calendarColors", [
+    localCalendarKey,
+    ...calendars.map(collectionKey),
+  ]);
+  const setResourceVisible = (
+    collection: Collection,
+    kind: GoogleService,
+    visible: boolean,
+  ) => {
     const key = collectionKey(collection);
-    const next = visible
-      ? ignoredCalendars.filter((value) => value !== key)
-      : [...new Set([...ignoredCalendars, key])];
-    setIgnoredCalendars(next);
-    persist("ignoredCalendars", next);
-    if (visible && !collection.googleId) void syncDav(next);
+    const next = {
+      ...hiddenResources,
+      [kind]: visible
+        ? hiddenResources[kind].filter((value) => value !== key)
+        : [...new Set([...hiddenResources[kind], key])],
+    };
+    setHiddenResources(next);
+    persist("hiddenResources", next);
+    if (visible && !collection.googleId) {
+      void syncDav(
+        next,
+        accounts.filter((account) => account.id === collection.accountId),
+        false,
+      );
+    }
   };
   const [syncing, setSyncing] = useState(false);
   const [davSyncing, setDavSyncing] = useState(false);
@@ -213,9 +373,12 @@ function App() {
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const mailSyncLock = useRef(false);
+  const pendingInboxSyncs = useRef(new Map<string, Account>());
   const initializedInboxes = useRef(new Map<string, Set<string>>());
   const downloadLimits = useRef(new Map<string, number>());
   const pendingMessages = useRef(new Set<string>());
+  const pendingBodies = useRef(new Set<string>());
+  const [bodyStatus, setBodyStatus] = useState<Record<string, string>>({});
   const allItems = useMemo(
     () => [
       ...localItems.filter(
@@ -235,10 +398,7 @@ function App() {
           accounts.some(
             (account) => account.id === item.collection?.accountId,
           ) &&
-          !(
-            item.kind === "calendar" &&
-            ignoredCalendars.includes(collectionKey(item.collection))
-          ),
+          !hiddenResources[item.kind].includes(collectionKey(item.collection)),
       ),
     ],
     [
@@ -247,7 +407,7 @@ function App() {
       google.items,
       accounts,
       demoEnabled,
-      ignoredCalendars,
+      hiddenResources,
     ],
   );
   const showDemo = demoEnabled && accounts.length === 0;
@@ -322,8 +482,8 @@ function App() {
               .toLowerCase()
               .includes(needle)),
       )
-      .sort((a, b) => b.date.localeCompare(a.date));
-  }, [base, deferredQuery, filter]);
+      .sort((a, b) => compareMessages(a, b, messageSort));
+  }, [base, deferredQuery, filter, messageSort]);
   const [page, setPage] = useState(0);
   const maxPage = Math.max(0, Math.ceil(visible.length / 50) - 1);
   const currentPage = Math.min(page, maxPage);
@@ -331,6 +491,11 @@ function App() {
   const message = selected
     ? (base.find((item) => item.id === selected) ?? null)
     : (rows[0] ?? null);
+  const needsMessageContent = Boolean(
+    message?.truncated ||
+      (!message?.inlineImages &&
+        (message?.inlineImagesCached || /cid:/i.test(message?.html || ""))),
+  );
   const isSample = message?.id === "sample-1";
   const invitation = useMemo(
     () => parseInvitation(message?.calendar),
@@ -367,6 +532,9 @@ function App() {
     void desktop?.theme(theme).catch(() => {});
   }, [theme]);
   useEffect(() => {
+    persist("composerFontSize", defaultFontSize);
+  }, [defaultFontSize]);
+  useEffect(() => {
     const root = document.documentElement;
     root.toggleAttribute("data-custom-accent", Boolean(accentColor));
     if (accentColor) root.style.setProperty("--custom-accent", accentColor);
@@ -374,8 +542,18 @@ function App() {
     persist("accentColor", accentColor);
   }, [accentColor]);
   useEffect(() => {
+    const root = document.documentElement;
+    root.toggleAttribute("data-custom-background", Boolean(backgroundColor));
+    if (backgroundColor) root.style.setProperty("--custom-background", backgroundColor);
+    else root.style.removeProperty("--custom-background");
+    persist("backgroundColor", backgroundColor);
+  }, [backgroundColor]);
+  useEffect(() => {
     persist("notifications", notifications);
   }, [notifications]);
+  useEffect(() => {
+    persist("loadRemoteImages", loadRemoteImages);
+  }, [loadRemoteImages]);
   useEffect(() => {
     persist("demo", demo);
   }, [demo]);
@@ -458,21 +636,26 @@ function App() {
   ) {
     if (!desktop || !name) return;
     const cacheKey = key(account.id, name);
+    const apply = (messages: Message[]) => setMail((current) => {
+      const images = new Map((current[cacheKey] || []).map((m) => [m.id, m.inlineImages]));
+      return {
+        ...current,
+        [cacheKey]: messages.map((m) => ({
+          ...m,
+          accountId: account.id,
+          inlineImages: m.inlineImages ?? (m.inlineImagesCached ? images.get(m.id) : undefined),
+        })),
+      };
+    });
     const cached = await desktop.core<Message[]>("cache", account.id, {
       folder: name,
     });
-    setMail((current) => ({
-      ...current,
-      [cacheKey]: cached.map((m) => ({ ...m, accountId: account.id })),
-    }));
+    apply(cached);
     const refreshed = await desktop.core<Message[]>("sync", account.id, {
       folder: name,
       limit: downloadLimits.current.get(cacheKey),
     });
-    setMail((current) => ({
-      ...current,
-      [cacheKey]: refreshed.map((m) => ({ ...m, accountId: account.id })),
-    }));
+    apply(refreshed);
     if (name === "INBOX") {
       const previous = initializedInboxes.current.get(account.id);
       const newUnread = previous
@@ -482,52 +665,64 @@ function App() {
         account.id,
         new Set(refreshed.map((m) => m.id)),
       );
-      if (announce && notifications && newUnread.length)
+      const newest = newUnread[0];
+      if (announce && notifications && newest)
         void desktop
           .notify(
             newUnread.length === 1
               ? "New mail"
               : `${newUnread.length} new messages`,
-            newUnread.length === 1
-              ? `${newUnread[0].from}: ${newUnread[0].subject}`
-              : account.email,
+            `${newest.from || newest.address}: ${newest.subject}`,
+            { accountId: account.id, folder: name, id: newest.id },
           )
           .catch(() => {});
     }
   }
 
-  async function sync(manual = false) {
+  async function sync(manual = false, changedInbox?: Account) {
     if (!desktop || !accounts.length) {
       if (manual) feedback("Connect an account to sync mail");
       return;
     }
+    if (changedInbox) pendingInboxSyncs.current.set(changedInbox.id, changedInbox);
     if (mailSyncLock.current) return;
     mailSyncLock.current = true;
     setSyncing(true);
     try {
-      const results = await Promise.allSettled(
-        accounts.map(async (account) => {
-          await refreshFolder(account, "INBOX", true);
-          if (manual || !folders[account.id]) {
-            const remote = await desktop!.core<Folder[]>("folders", account.id);
-            setFolders((current) => ({ ...current, [account.id]: remote }));
-          }
-          const name = actualFolder(account, folder);
-          if (
-            name &&
-            name !== "INBOX" &&
-            folder !== "Drafts" &&
-            activeAccounts.includes(account)
-          )
-            await refreshFolder(account, name, false);
-        }),
-      );
-      const failure = results.find((result) => result.status === "rejected");
-      setStatus(failure ? describeError(failure.reason) : "");
-      if (manual)
-        feedback(
-          failure ? describeError(failure.reason) : "Mail is up to date",
+      if (!changedInbox) {
+        const results = await Promise.allSettled(
+          accounts.map(async (account) => {
+            await refreshFolder(account, "INBOX", true);
+            if (manual || !folders[account.id]) {
+              const remote = await desktop!.core<Folder[]>("folders", account.id);
+              setFolders((current) => ({ ...current, [account.id]: remote }));
+            }
+            const name = actualFolder(account, folder);
+            if (
+              name &&
+              name !== "INBOX" &&
+              folder !== "Drafts" &&
+              activeAccounts.includes(account)
+            )
+              await refreshFolder(account, name, false);
+          }),
         );
+        const failure = results.find((result) => result.status === "rejected");
+        setStatus(failure ? describeError(failure.reason) : "");
+        if (manual)
+          feedback(
+            failure ? describeError(failure.reason) : "Mail is up to date",
+          );
+      }
+      while (pendingInboxSyncs.current.size) {
+        const changed = [...pendingInboxSyncs.current.values()];
+        pendingInboxSyncs.current.clear();
+        const results = await Promise.allSettled(
+          changed.map((account) => refreshFolder(account, "INBOX", true)),
+        );
+        const failure = results.find((result) => result.status === "rejected");
+        if (failure) setStatus(describeError(failure.reason));
+      }
     } finally {
       mailSyncLock.current = false;
       setSyncing(false);
@@ -590,7 +785,7 @@ function App() {
   }
 
   function syncDav(
-    ignoredKeys = ignoredCalendars,
+    ignoredKeys = hiddenResources,
     targets = accounts,
     report = true,
   ) {
@@ -626,10 +821,12 @@ function App() {
             const fetched = (
               await Promise.all(
                 available
-                  .filter(
-                    (collection) =>
-                      collection.kind !== "calendar" ||
-                      !ignoredKeys.includes(collectionKey(collection)),
+                  .filter((collection) =>
+                    (["calendar", "contacts", "tasks"] as const).some(
+                      (kind) =>
+                        collectionSupports(collection, kind) &&
+                        !ignoredKeys[kind].includes(collectionKey(collection)),
+                    ),
                   )
                   .map(async (collection) =>
                     (
@@ -982,7 +1179,7 @@ function App() {
     setPage(0);
     setNarrowReader(false);
     setView("mail");
-    setFilter("All messages");
+    setFilter(name === "INBOX" ? "Unread" : "All messages");
     setQuery("");
     setMore(false);
   }
@@ -1041,8 +1238,10 @@ function App() {
       return;
     if (!item.accountId) {
       mutateMessage(item, (m) => ({ ...m, folder: destination }));
-      setSelected(null);
-      setNarrowReader(false);
+      if (message?.id === item.id) {
+        setSelected(null);
+        setNarrowReader(false);
+      }
       feedback(`Moved to ${destination}`);
       return;
     }
@@ -1063,8 +1262,10 @@ function App() {
         destination: target,
       });
       mutateMessage(item, () => null);
-      setSelected(null);
-      setNarrowReader(false);
+      if (message?.id === item.id) {
+        setSelected(null);
+        setNarrowReader(false);
+      }
       feedback(`Moved to ${destination}`);
     } catch (reason) {
       feedback(describeError(reason));
@@ -1072,26 +1273,63 @@ function App() {
       pendingMessages.current.delete(item.id);
     }
   }
-  async function expandMessage(item: Message) {
-    if (!item.accountId || !desktop) return;
+  async function expandMessage(item: Message, reload = false) {
+    if (!item.accountId || !desktop || pendingBodies.current.has(item.id))
+      return;
+    pendingBodies.current.add(item.id);
+    setBodyStatus((current) => ({ ...current, [item.id]: "loading" }));
     try {
-      const full = await desktop.core<{
-        body: string;
-        html?: string | null;
-        files: string[];
-        calendar?: string;
-      }>("attachment", item.accountId, { folder: item.folder, uid: item.uid });
-      mutateMessage(item, (m) => ({ ...m, ...full, truncated: false }));
+      const location = { folder: item.folder, uid: item.uid };
+      if (!reload && item.inlineImagesCached && !item.truncated) {
+        const inlineImages = await desktop.core<Record<string, string>>(
+          "cache_inline_images", item.accountId, { ...location, messageId: item.id },
+        );
+        mutateMessage(item, (m) => ({ ...m, inlineImages }));
+      } else {
+        const full = await desktop.core<
+          Pick<Message, "body" | "html" | "files" | "calendar" | "truncated" | "inlineImages">
+        >("attachment", item.accountId, location);
+        mutateMessage(item, (m) => ({ ...m, ...full, truncated: false }));
+      }
+      setBodyStatus((current) => {
+        const next = { ...current };
+        delete next[item.id];
+        return next;
+      });
     } catch (reason) {
-      feedback(describeError(reason));
+      if (reload) feedback(describeError(reason));
+      setBodyStatus((current) => ({
+        ...current,
+        [item.id]: describeError(reason),
+      }));
+    } finally {
+      pendingBodies.current.delete(item.id);
     }
   }
+  useEffect(() => {
+    const item = message;
+    if (view !== "mail" || !needsMessageContent || !item?.accountId) return;
+    const media = window.matchMedia("(max-width: 720px)");
+    const loadIfVisible = () => {
+      if (!media.matches || narrowReader) void expandMessage(item);
+    };
+    loadIfVisible();
+    media.addEventListener("change", loadIfVisible);
+    return () => media.removeEventListener("change", loadIfVisible);
+  }, [view, narrowReader, message?.id, needsMessageContent]);
   function openMessage(item: Message) {
     if (item.folder === "Drafts") {
       const saved = drafts.find((value) => value.id === item.id);
       if (saved) {
+        if (draft) {
+          composerWindow.current?.focus();
+          return;
+        }
         setSendError("");
-        setDraft(saved.data);
+        setDraft({
+          ...saved.data,
+          fontSize: composerFontSize(saved.data.fontSize, defaultFontSize),
+        });
         setDraftId(saved.id);
       }
       return;
@@ -1101,16 +1339,268 @@ function App() {
     setMore(false);
     if (!item.read) void flag(item, "read");
   }
-  function openComposer(data: Partial<Draft> = {}) {
+  function openComposer(data: Partial<Draft> = {}, replaceCurrent = false) {
+    if (draft) {
+      composerWindow.current?.focus();
+      if (!replaceCurrent || busy) return;
+      saveDraft(false);
+    }
     setSendError("");
     setDraft({
       ...draftBlank,
+      fontSize: defaultFontSize,
       accountId: accountId || accounts[0]?.id,
       ...data,
     });
     setDraftId(crypto.randomUUID());
     setMore(false);
   }
+  const selectedAccount = accounts.find((account) => account.id === accountId);
+  const selectedAccountLabel =
+    selectedAccount?.name ||
+    (accounts.length ? "All accounts" : "Sample workspace");
+
+  function switchAccount(id: string) {
+    setAccountId(id);
+    switchFolder("INBOX");
+  }
+
+  function toggleAccountDropdown(anchor: HTMLButtonElement) {
+    if (contextMenu?.label === "Accounts") {
+      closeContextMenu();
+      return;
+    }
+    const bounds = anchor.getBoundingClientRect();
+    setContextMenu({
+      label: "Accounts",
+      anchor,
+      x: bounds.left,
+      y: bounds.bottom + 4,
+      toggleAnchor: true,
+      actions: [
+        {
+          label: accounts.length ? "All accounts" : "Sample workspace",
+          icon: <Layers size={17} />,
+          checked: !accountId,
+          run: () => switchAccount(""),
+        },
+        ...accounts.map((account) => ({
+          label: account.name,
+          description:
+            account.name === account.email ? undefined : account.email,
+          icon: (
+            <span
+              className="account-option-icon"
+              style={entityStyle(accountColors.color(account.id))}
+            >
+              <Avatar name={account.name} size={24} />
+            </span>
+          ),
+          checked: account.id === accountId,
+          run: () => switchAccount(account.id),
+        })),
+        {
+          label: "Add account",
+          icon: <Plus size={17} />,
+          divider: true,
+          run: () => setDialog(desktop ? "add-account" : "settings"),
+        },
+      ],
+    });
+  }
+  function openContext(
+    event: ReactMouseEvent<HTMLElement> | ReactKeyboardEvent<HTMLElement>,
+    label: string,
+    actions: MenuAction[],
+  ) {
+    const keyboard = "key" in event;
+    if (
+      keyboard &&
+      event.key !== "ContextMenu" &&
+      !(event.key === "F10" && event.shiftKey)
+    )
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    setMore(false);
+    const anchor =
+      event.target instanceof HTMLElement
+        ? (event.target.closest("button") ??
+          event.currentTarget.querySelector("button") ??
+          event.currentTarget)
+        : (event.currentTarget.querySelector("button") ?? event.currentTarget);
+    const bounds = anchor.getBoundingClientRect();
+    const x = keyboard ? bounds.left + 8 : event.clientX;
+    const y = keyboard ? bounds.bottom : event.clientY;
+    setContextMenu({ anchor, x, y, label, actions });
+  }
+
+  function messageActions(item: Message): MenuAction[] {
+    if (item.folder === "Drafts") {
+      return [
+        {
+          label: "Edit draft",
+          icon: <PencilLine size={16} />,
+          run: () => openMessage(item),
+        },
+      ];
+    }
+    return [
+      {
+        label: "Reply",
+        icon: <Reply size={16} />,
+        run: () => reply(item, "reply"),
+      },
+      {
+        label: "Reply all",
+        icon: <ReplyAll size={16} />,
+        run: () => reply(item, "all"),
+      },
+      {
+        label: "Forward",
+        icon: <Forward size={16} />,
+        run: () => reply(item, "forward"),
+      },
+      {
+        label: item.read ? "Mark as unread" : "Mark as read",
+        icon: item.read ? <Mail size={16} /> : <MailOpen size={16} />,
+        run: () => void flag(item, "read"),
+        divider: true,
+      },
+      {
+        label: item.starred ? "Remove star" : "Star message",
+        icon: <Star size={16} />,
+        run: () => void flag(item, "starred"),
+      },
+      {
+        label: "Create task",
+        icon: <ClipboardPlus size={16} />,
+        run: () => addItem(undefined, item),
+      },
+      {
+        label: "Archive",
+        icon: <Archive size={16} />,
+        run: () => void move(item, "Archive"),
+        divider: true,
+      },
+      {
+        label: "Move to trash",
+        icon: <Trash2 size={16} />,
+        run: () => void move(item, "Trash"),
+        danger: true,
+      },
+    ];
+  }
+
+  async function copyMessageText(value: string, confirmation: string) {
+    try {
+      if (desktop) await desktop.copyMessageText(value);
+      else await navigator.clipboard.writeText(value);
+      feedback(confirmation);
+    } catch (reason) {
+      feedback(describeError(reason));
+    }
+  }
+
+  function openContentMenu(item: Message, menu: MessageContentMenu) {
+    const { x, y, anchor, selection, link, reloadDisplay } = menu;
+    const actions: MenuAction[] = [];
+    if (link) {
+      actions.push(
+        { label: "Open link", icon: <ExternalLink size={16} />, run: link.open },
+        {
+          label: "Copy link",
+          icon: <Copy size={16} />,
+          run: () => void copyMessageText(link.url, "Link copied"),
+        },
+      );
+    }
+    if (selection) {
+      actions.push({
+        label: "Copy text",
+        icon: <Copy size={16} />,
+        run: () => void copyMessageText(selection, "Text copied"),
+      });
+    }
+    actions.push(
+      {
+        label: "Reload message",
+        icon: <RefreshCw size={16} />,
+        divider: actions.length > 0,
+        run: () => {
+          reloadDisplay();
+          void expandMessage(item, true);
+        },
+      },
+      {
+        label: "Show message source",
+        icon: <CodeXml size={16} />,
+        run: () => setMessageSource(item),
+      },
+      ...messageActions(item).map((action, index) => ({
+        ...action,
+        divider: action.divider || index === 0,
+      })),
+    );
+    setMore(false);
+    setContextMenu({ label: "Message content", anchor, x, y, actions });
+  }
+
+  async function refreshNamedFolder(name: string) {
+    if (mailSyncLock.current) return;
+    mailSyncLock.current = true;
+    setSyncing(true);
+    try {
+      const results = await Promise.allSettled(
+        activeAccounts.flatMap((account) => {
+          const target = actualFolder(account, name);
+          return target ? [refreshFolder(account, target, false)] : [];
+        }),
+      );
+      const failed = results.find((result) => result.status === "rejected");
+      feedback(failed ? describeError(failed.reason) : "Folder is up to date");
+    } finally {
+      mailSyncLock.current = false;
+      setSyncing(false);
+    }
+  }
+
+  function folderActions(name: string): MenuAction[] {
+    const virtual = ["Drafts", "Outbox"].includes(name);
+    const options: MenuAction[] = [
+      {
+        label: "Open folder",
+        icon: <Inbox size={16} />,
+        run: () => switchFolder(name),
+      },
+    ];
+    if (!virtual) {
+      options.push({
+        label: "Show unread",
+        icon: <Mail size={16} />,
+        run: () => {
+          switchFolder(name);
+          setFilter("Unread");
+        },
+      });
+    }
+    if (
+      !virtual &&
+      name !== "Starred" &&
+      !syncing &&
+      desktop &&
+      activeAccounts.some((account) => actualFolder(account, name))
+    ) {
+      options.push({
+        label: "Sync this folder",
+        icon: <RefreshCw size={16} />,
+        run: () => void refreshNamedFolder(name),
+        divider: true,
+      });
+    }
+    return options;
+  }
+
   function reply(item: Message, mode: "reply" | "all" | "forward") {
     const prefix = mode === "forward" ? "Fwd:" : "Re:";
     const sender = item.replyTo?.join(", ") || item.address;
@@ -1153,12 +1643,15 @@ function App() {
       draft.bcc ||
       draft.subject ||
       draft.body ||
+      draft.html ||
       draft.files.length
     ) {
-      setDrafts((current) => [
-        ...current.filter((item) => item.id !== draftId),
+      const saved = [
+        ...drafts.filter((item) => item.id !== draftId),
         { id: draftId, data: draft, date: new Date().toISOString() },
-      ]);
+      ];
+      persist("drafts", saved);
+      setDrafts(saved);
       if (announce) feedback("Draft saved");
     }
     setDraft(null);
@@ -1171,6 +1664,7 @@ function App() {
       return;
     }
     const sender = draft.accountId || accounts[0]?.id;
+    const html = composedHtml(draft);
     if (!sender || !desktop) {
       if (!showDemo) {
         setSendError("Connect an account to send mail.");
@@ -1185,6 +1679,7 @@ function App() {
           subject: draft.subject || "(No subject)",
           date: new Date().toISOString(),
           body: draft.body,
+          html,
           preview: draft.body,
           read: true,
           starred: false,
@@ -1196,7 +1691,7 @@ function App() {
     } else {
       setBusy(true);
       try {
-        await desktop.queue(draftId, sender, draft);
+        await desktop.queue(draftId, sender, { ...draft, html });
         feedback("Message queued in Outbox");
       } catch (reason) {
         setSendError(describeError(reason));
@@ -1209,15 +1704,77 @@ function App() {
     setDraft(null);
   }
 
-  useEffect(
-    () =>
-      desktop?.onAction((action) => {
-        if (action === "compose") {
-          if (!draft) openComposer();
-        } else if (action === "sync") void sync(true);
-      }),
-    [draft, accounts, folder, folders],
+  const notificationOpen = useRef(0);
+  const openNotifiedMessage = useEffectEvent(
+    async (target: MailNotificationTarget) => {
+      const request = ++notificationOpen.current;
+      const tag = key(target.accountId, target.folder);
+      let item = mail[tag]?.find((message) => message.id === target.id);
+      if (!item && desktop) {
+        try {
+          const cached = await desktop.core<Message[]>("cache", target.accountId, {
+            folder: target.folder,
+          });
+          if (request !== notificationOpen.current) return;
+          const found = cached.find((message) => message.id === target.id);
+          if (found) {
+            const restored = { ...found, accountId: target.accountId };
+            item = restored;
+            setMail((current) => {
+              const messages = current[tag] || [];
+              if (messages.some((message) => message.id === restored.id))
+                return current;
+              return { ...current, [tag]: [...messages, restored] };
+            });
+          }
+        } catch {
+          // The account may have been removed after the notification was posted.
+        }
+      }
+      if (request !== notificationOpen.current) return;
+      if (!item || !accounts.some((account) => account.id === target.accountId)) {
+        feedback("This message is no longer available in its original folder.");
+        return;
+      }
+      setAccountId(target.accountId);
+      switchFolder(target.folder);
+      openMessage(item);
+    },
   );
+  async function receiveMailtoLinks() {
+    try {
+      const links = await desktop?.takeMailtoLinks();
+      if (links?.length) setPendingMailtoLinks((pending) => [...pending, ...links]);
+    } catch (reason) {
+      feedback(describeError(reason));
+    }
+  }
+  const handleDesktopAction = useEffectEvent((action: DesktopAction) => {
+    if (action === "compose") openComposer();
+    else if (action === "sync") void sync(true);
+    else if (action === "mailto-pending") void receiveMailtoLinks();
+    else if (action.type === "inbox-changed") {
+      const account = accounts.find((item) => item.id === action.accountId);
+      if (account) void sync(false, account);
+    } else if (action.type === "open-message") void openNotifiedMessage(action.target);
+  });
+  useEffect(() => {
+    const unsubscribe = desktop?.onAction((action) => handleDesktopAction(action));
+    handleDesktopAction("mailto-pending");
+    return unsubscribe;
+  }, []);
+  const composeMailto = useEffectEvent((url: string) => {
+    try {
+      openComposer(draftFromMailto(url), true);
+    } catch (reason) {
+      feedback(describeError(reason));
+    }
+  });
+  useEffect(() => {
+    if (busy || !pendingMailtoLinks.length) return;
+    composeMailto(pendingMailtoLinks[0]);
+    setPendingMailtoLinks((pending) => pending.slice(1));
+  }, [busy, pendingMailtoLinks]);
   useEffect(() => {
     const focus = (event: KeyboardEvent) => {
       const modifier = event.metaKey || event.ctrlKey;
@@ -1227,12 +1784,7 @@ function App() {
         (["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName) ||
           event.target.isContentEditable);
       if (event.defaultPrevented || event.isComposing || event.altKey) return;
-      if (draft && modifier && pressed === "enter") {
-        event.preventDefault();
-        void send();
-        return;
-      }
-      if (dialog || editItem || draft) return;
+      if (dialog || editItem || (draft && !composerWindow.current)) return;
       if (modifier && pressed === "k") {
         event.preventDefault();
         search.current?.focus();
@@ -1336,9 +1888,13 @@ function App() {
       ),
   );
 
+  function controlWindow(action: TitleBarAction) {
+    void desktop?.titleBarAction(action).catch((reason) => feedback(describeError(reason)));
+  }
+
   return (
     <div className={`shell ${narrowReader ? "reading" : ""}`}>
-      <header className="topbar">
+      <header className="topbar" data-title-bar={titleBar?.mode}>
         <button
           className="brand"
           onClick={() => {
@@ -1351,50 +1907,141 @@ function App() {
             Hajjaj<span className="brand-mail"> Mail</span>
           </span>
         </button>
-        <nav className="workspaces" aria-label="Workspaces">
-          {primary.map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              className={view === id ? "active" : ""}
-              aria-current={view === id ? "page" : undefined}
-              onClick={() => switchView(id)}
-              title={label}
-            >
-              <Icon size={17} />
-              <span>{label}</span>
-            </button>
-          ))}
-        </nav>
+        <div className="search">
+          <Search size={17} />
+          <input
+            aria-label="Search"
+            placeholder={view === "mail" ? "Search mail" : `Search ${view}`}
+            value={query}
+            ref={search}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setPage(0);
+              setSelected(null);
+            }}
+          />
+          {query ? (
+            <Tool label="Clear search" onClick={() => setQuery("")}>
+              <X size={14} />
+            </Tool>
+          ) : (
+            <kbd>{mod} K</kbd>
+          )}
+        </div>
         <div className="top-actions">
-          <div className="search">
-            <Search size={17} />
-            <input
-              aria-label="Search"
-              placeholder={view === "mail" ? "Search mail" : `Search ${view}`}
-              value={query}
-              ref={search}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setPage(0);
-                setSelected(null);
-              }}
-            />
-            {query ? (
-              <Tool label="Clear search" onClick={() => setQuery("")}>
-                <X size={14} />
-              </Tool>
-            ) : (
-              <kbd>{mod} K</kbd>
-            )}
-          </div>
+          <nav
+            className={`workspaces${workspaceIconsOnly ? " icons-only" : ""}`}
+            aria-label="Workspaces"
+          >
+            {primary.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                className={view === id ? "active" : ""}
+                aria-current={view === id ? "page" : undefined}
+                onClick={() => switchView(id)}
+                title={label}
+                aria-label={label}
+              >
+                <Icon size={22} />
+                <span>{label}</span>
+              </button>
+            ))}
+          </nav>
           <Tool label="Settings" onClick={() => setDialog("settings")}>
             <Settings size={18} />
           </Tool>
+          {titleBar?.mode === "custom" && (
+            <div className="window-controls" role="group" aria-label="Window controls">
+              <button
+                type="button"
+                className="window-control window-minimize"
+                title="Minimize window"
+                aria-label="Minimize window"
+                onClick={() => controlWindow("minimize")}
+              >
+                <Minus size={14} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="window-control window-maximize"
+                title={titleBar.maximized ? "Restore window" : "Maximize window"}
+                aria-label={titleBar.maximized ? "Restore window" : "Maximize window"}
+                onClick={() => controlWindow("toggle-maximize")}
+              >
+                {titleBar.maximized ? (
+                  <Copy size={13} aria-hidden="true" />
+                ) : (
+                  <Square size={13} aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
+                className="window-control window-close"
+                title="Close window"
+                aria-label="Close window"
+                onClick={() => controlWindow("close")}
+              >
+                <X size={14} aria-hidden="true" />
+              </button>
+            </div>
+          )}
         </div>
       </header>
-      <div className="workspace">
-        <aside className="sidebar" aria-label="Mail folders">
-          <button className="compose-button" onClick={() => openComposer()}>
+      <div className={`workspace${sidebarCollapsed ? " sidebar-folded" : ""}`}>
+        <aside id="mail-sidebar" className="sidebar" aria-label="Mail folders">
+          <div className="sidebar-controls">
+            <button
+              type="button"
+              className="tool sidebar-toggle"
+              title={sidebarToggleLabel}
+              aria-label={sidebarToggleLabel}
+              aria-expanded={!sidebarCollapsed}
+              aria-controls="mail-sidebar"
+              onClick={() => setSidebarPreference(!sidebarCollapsed)}
+            >
+              {sidebarCollapsed ? (
+                <PanelLeftOpen size={18} />
+              ) : (
+                <PanelLeftClose size={18} />
+              )}
+            </button>
+          </div>
+          <button
+            type="button"
+            className="account-pick account-selector"
+            aria-label={`Switch account, ${selectedAccountLabel}`}
+            aria-haspopup="menu"
+            aria-expanded={contextMenu?.label === "Accounts"}
+            title={`Switch account · ${selectedAccountLabel}`}
+            style={
+              selectedAccount
+                ? entityStyle(accountColors.color(selectedAccount.id))
+                : undefined
+            }
+            onClick={(event) => toggleAccountDropdown(event.currentTarget)}
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowDown") return;
+              event.preventDefault();
+              if (contextMenu?.label !== "Accounts")
+                toggleAccountDropdown(event.currentTarget);
+            }}
+          >
+            {selectedAccount ? (
+              <Avatar name={selectedAccount.name} size={24} />
+            ) : (
+              <Layers size={17} />
+            )}
+            <span className="account-selector-label">
+              {selectedAccountLabel}
+            </span>
+            {!sidebarCollapsed && <ChevronDown size={14} />}
+          </button>
+          <button
+            className="compose-button"
+            title="Compose"
+            aria-label="Compose"
+            onClick={() => openComposer()}
+          >
             <PencilLine size={18} />
             <span>Compose</span>
           </button>
@@ -1414,7 +2061,22 @@ function App() {
                     view === "mail" && folder === name ? "page" : undefined
                   }
                   title={labels[name] || name}
+                  aria-label={labels[name] || name}
                   onClick={() => switchFolder(name)}
+                  onContextMenu={(event) =>
+                    openContext(
+                      event,
+                      `${labels[name] || name} actions`,
+                      folderActions(name),
+                    )
+                  }
+                  onKeyDown={(event) =>
+                    openContext(
+                      event,
+                      `${labels[name] || name} actions`,
+                      folderActions(name),
+                    )
+                  }
                 >
                   <Icon size={18} />
                   <span>{labels[name] || name}</span>
@@ -1429,62 +2091,10 @@ function App() {
               );
             })}
           </nav>
-          <div className="nav-caption accounts-caption">
-            <span>Accounts</span>
-            <Tool
-              label="Add account"
-              onClick={() => setDialog(desktop ? "add-account" : "settings")}
-            >
-              <Plus size={16} />
-            </Tool>
-          </div>
-          {showDemo ? (
-            <button
-              className="account-pick"
-              onClick={() => setDialog(desktop ? "add-account" : "settings")}
-            >
-              <span className="account-dot" />
-              <span>Sample workspace</span>
-            </button>
-          ) : accounts.length ? (
-            <>
-              <button
-                className={`account-pick ${!accountId ? "picked" : ""}`}
-                onClick={() => {
-                  setAccountId("");
-                  switchFolder("INBOX");
-                }}
-              >
-                <span className="account-dot" />
-                <span>All accounts</span>
-              </button>
-              {accounts.map((account) => (
-                <button
-                  key={account.id}
-                  className={`account-pick ${accountId === account.id ? "picked" : ""}`}
-                  title={account.email}
-                  onClick={() => {
-                    setAccountId(account.id);
-                    switchFolder("INBOX");
-                  }}
-                >
-                  <span className="account-dot" />
-                  <span>{account.name}</span>
-                </button>
-              ))}
-            </>
-          ) : (
-            <button
-              className="account-pick"
-              onClick={() => setDialog(desktop ? "add-account" : "settings")}
-            >
-              <Plus size={15} />
-              <span>Connect an account</span>
-            </button>
-          )}
           <div className="sidebar-bottom">
             <button
               title="Keyboard shortcuts"
+              aria-label="Keyboard shortcuts"
               onClick={() => setDialog("help")}
             >
               <CircleHelp size={18} />
@@ -1493,6 +2103,9 @@ function App() {
             </button>
             <button
               title={status || (showDemo ? "Sample workspace" : "Sync mail")}
+              aria-label={
+                showDemo ? "Open sample workspace settings" : "Sync mail"
+              }
               onClick={() =>
                 showDemo ? setDialog("settings") : void sync(true)
               }
@@ -1532,11 +2145,15 @@ function App() {
             query={deferredQuery}
             calendarMonth={calendarMonth}
             setCalendarMonth={setCalendarMonth}
-            calendars={allCollections.filter(
-              (collection) => collection.kind === "calendar",
+            resources={allCollections.filter((collection) =>
+              collectionSupports(collection, view),
             )}
-            ignoredCalendars={ignoredCalendars}
-            setCalendarVisible={setCalendarVisible}
+            resourceAccounts={accounts}
+            calendarColors={calendarColors}
+            hiddenResources={hiddenResources[view]}
+            setResourceVisible={(collection, visible) =>
+              setResourceVisible(collection, view, visible)
+            }
             syncIssue={
               google.issue(view) ||
               (accounts.some((account) => account.provider === "gmail") &&
@@ -1582,39 +2199,70 @@ function App() {
                     {value}
                   </button>
                 ))}
+                {folder !== "Outbox" && (
+                  <select
+                    className="message-sort"
+                    aria-label="Sort messages"
+                    title="Sort messages"
+                    value={messageSort}
+                    onChange={(event) => {
+                      const value = event.currentTarget.value as MessageSort;
+                      setMessageSort(value);
+                      persist("messageSort", value);
+                      setPage(0);
+                      list.current?.scrollTo(0, 0);
+                    }}
+                  >
+                    {Object.entries(messageSortOptions).map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
               <div ref={list} className="mail-rows" aria-label="Messages">
                 {rows.length === 0 ? (
                   <Empty
-                    title={query ? "No matches" : "Nothing here yet"}
+                    title={
+                      query
+                        ? "No matches"
+                        : filter === "Unread"
+                          ? "No unread messages"
+                          : "Nothing here yet"
+                    }
                     detail={
                       query
                         ? "Try a different search."
-                        : folder === "Drafts"
-                          ? "Saved drafts appear here."
-                          : "Messages in this folder will appear here."
+                        : filter === "Unread"
+                          ? "Choose All messages to see messages you’ve already read."
+                          : folder === "Drafts"
+                            ? "Saved drafts appear here."
+                            : "Messages in this folder will appear here."
                     }
                   />
                 ) : (
                   rows.map((item, index) => {
                     const current = message?.id === item.id;
                     const earlier = rows[index - 1];
-                    const day = Number.isNaN(new Date(item.date).getTime())
-                      ? ""
-                      : dayKey(new Date(item.date));
+                    const date = new Date(item.date);
+                    const day = groupMessagesByDay && !Number.isNaN(date.getTime())
+                      ? dayKey(date)
+                      : "";
                     const group =
                       day &&
                       (!earlier || day !== dayKey(new Date(earlier.date)));
-                    const groupLabel =
+                    const groupLabel = group && (
                       day === dayKey()
                         ? "Today"
                         : messageTime(item.date) === "Yesterday"
                           ? "Yesterday"
-                          : new Date(item.date).toLocaleDateString(undefined, {
+                          : date.toLocaleDateString(undefined, {
                               weekday: "long",
                               month: "short",
                               day: "numeric",
-                            });
+                            })
+                    );
                     return (
                       <div className="row-group" key={item.id}>
                         {group && (
@@ -1622,6 +2270,25 @@ function App() {
                         )}
                         <div
                           className={`mail-row ${current ? "current" : ""} ${!item.read ? "unread" : ""}`}
+                          style={
+                            item.accountId
+                              ? entityStyle(accountColors.color(item.accountId))
+                              : undefined
+                          }
+                          onContextMenu={(event) =>
+                            openContext(
+                              event,
+                              "Message actions",
+                              messageActions(item),
+                            )
+                          }
+                          onKeyDown={(event) =>
+                            openContext(
+                              event,
+                              "Message actions",
+                              messageActions(item),
+                            )
+                          }
                         >
                           <button
                             className="mail-open"
@@ -1721,6 +2388,7 @@ function App() {
                   <ChevronRight size={17} />
                 </Tool>
               </footer>
+              <MessageListDivider />
             </section>
             <section className="reader" aria-label="Reading pane">
               {message ? (
@@ -1742,6 +2410,29 @@ function App() {
                     </div>
                     {message.folder !== "Drafts" && (
                       <div className="reader-actions">
+                        <Tool
+                          label="Reply (R)"
+                          shortcut="R"
+                          onClick={() => reply(message, "reply")}
+                        >
+                          <Reply size={17} />
+                        </Tool>
+                        <Tool
+                          label="Reply all (A)"
+                          shortcut="A"
+                          onClick={() => reply(message, "all")}
+                        >
+                          <ReplyAll size={17} />
+                        </Tool>
+                        <Tool
+                          label="Forward (F)"
+                          shortcut="F"
+                          onClick={() => reply(message, "forward")}
+                        >
+                          <Forward size={17} />
+                        </Tool>
+                        <div className="toolbar-rule" />
+
                         <Tool
                           label="Archive (E)"
                           onClick={() => void move(message, "Archive")}
@@ -1796,10 +2487,6 @@ function App() {
                                 <ClipboardPlus size={17} />
                                 Create task
                               </button>
-                              <button onClick={() => reply(message, "forward")}>
-                                <Forward size={17} />
-                                Forward
-                              </button>
                             </div>
                           )}
                         </div>
@@ -1807,7 +2494,21 @@ function App() {
                     )}
                   </div>
                   <div className="reader-scroll" key={message.id}>
-                    <article className="letter">
+                    <article
+                      className="letter"
+                      onContextMenu={(event) => {
+                        if (
+                          !window.getSelection()?.toString() &&
+                          !(event.target as Element).closest("button, a, input")
+                        ) {
+                          openContext(
+                            event,
+                            "Message actions",
+                            messageActions(message),
+                          );
+                        }
+                      }}
+                    >
                       <h2>{message.subject}</h2>
                       <div className="sender">
                         <Avatar name={message.from} size={47} />
@@ -1912,8 +2613,19 @@ function App() {
                         </div>
                       )}
                       <MailBody
+                        dark={darkReader}
                         key={message.id}
                         message={message}
+                        onCompose={(fields) => {
+                          if (draft)
+                            feedback("Save or close the current draft to open this email link.");
+                          openComposer({
+                            ...fields,
+                            ...(message.accountId && { accountId: message.accountId }),
+                          });
+                        }}
+                        onMessageMenu={(menu) => openContentMenu(message, menu)}
+                        loadRemoteImages={loadRemoteImages}
                         trustedSenders={trustedImageSenders}
                         trustSender={(address) =>
                           updateTrustedImageSenders([
@@ -1923,14 +2635,26 @@ function App() {
                         }
                         onError={(reason) => feedback(describeError(reason))}
                       />
-                      {message.truncated && (
-                        <button
-                          className="quiet inline-action"
-                          onClick={() => void expandMessage(message)}
-                        >
-                          Load full message
-                        </button>
-                      )}
+                      {needsMessageContent &&
+                        (bodyStatus[message.id] === "loading" ? (
+                          <p className="subtle inline-action" role="status">
+                            Loading full message…
+                          </p>
+                        ) : (
+                          <div className="inline-action">
+                            {bodyStatus[message.id] && (
+                              <p className="subtle">{bodyStatus[message.id]}</p>
+                            )}
+                            <button
+                              className="quiet"
+                              onClick={() => void expandMessage(message)}
+                            >
+                              {bodyStatus[message.id]
+                                ? "Retry full message"
+                                : "Load full message"}
+                            </button>
+                          </div>
+                        ))}
                       {message.files.length > 0 && (
                         <div className="file-list">
                           {message.files.map((file, index) => (
@@ -1959,28 +2683,13 @@ function App() {
                           ))}
                         </div>
                       )}
-                      {message.folder === "Drafts" ? (
+                      {message.folder === "Drafts" && (
                         <button
                           className="primary inline-action"
                           onClick={() => openMessage(message)}
                         >
                           Edit draft
                         </button>
-                      ) : (
-                        <div className="reply-bar">
-                          <button onClick={() => reply(message, "reply")}>
-                            <Reply size={17} />
-                            Reply
-                          </button>
-                          <button onClick={() => reply(message, "all")}>
-                            <ReplyAll size={17} />
-                            Reply all
-                          </button>
-                          <button onClick={() => reply(message, "forward")}>
-                            <Forward size={17} />
-                            Forward
-                          </button>
-                        </div>
                       )}
                     </article>
                   </div>
@@ -1995,6 +2704,9 @@ function App() {
           </>
         )}
       </div>
+      {contextMenu && (
+        <ContextMenu menu={contextMenu} close={closeContextMenu} />
+      )}
       {dialog === "help" && <Help close={() => setDialog(null)} />}
       {(dialog === "settings" || dialog === "add-account") && (
         <SettingsDialog
@@ -2002,10 +2714,20 @@ function App() {
           startWithAddAccount={dialog === "add-account"}
           theme={theme}
           setTheme={setTheme}
+          titleBar={titleBar}
+          setTitleBar={setTitleBar}
+          defaultFontSize={defaultFontSize}
+          setDefaultFontSize={setDefaultFontSize}
+          workspaceIconsOnly={workspaceIconsOnly}
+          setWorkspaceIconsOnly={setWorkspaceIconsOnly}
           accentColor={accentColor}
           setAccentColor={setAccentColor}
+          backgroundColor={backgroundColor}
+          setBackgroundColor={setBackgroundColor}
           notifications={notifications}
           setNotifications={setNotifications}
+          loadRemoteImages={loadRemoteImages}
+          setLoadRemoteImages={setLoadRemoteImages}
           trustedImageSenders={trustedImageSenders}
           removeTrustedImageSender={(address) =>
             updateTrustedImageSenders(
@@ -2013,6 +2735,7 @@ function App() {
             )
           }
           accounts={accounts}
+          accountColors={accountColors}
           davCollections={collections}
           davSyncing={davSyncing}
           syncDav={() => void syncDav()}
@@ -2033,7 +2756,7 @@ function App() {
                 items.filter((item) => current(item.collection)),
               );
               if (saved && hasDav(saved))
-                void syncDav(ignoredCalendars, [saved], false);
+                void syncDav(hiddenResources, [saved], false);
             }
             setAccounts(next);
             if (next.length) {
@@ -2045,24 +2768,44 @@ function App() {
           feedback={feedback}
         />
       )}
-      {draft && (
-        <Composer
-          draft={draft}
-          setDraft={setDraft}
-          close={() => saveDraft(false)}
-          busy={busy}
-          send={() => void send()}
-          sendError={sendError}
-          accounts={accounts}
-          contacts={allItems.filter((i) => i.kind === "contacts")}
-          discard={() => {
-            if (!busy) {
-              setDrafts((current) => current.filter((i) => i.id !== draftId));
-              setDraft(null);
-            }
-          }}
-          save={() => saveDraft(true)}
+      {messageSource && (
+        <MessageSource
+          key={messageSource.id}
+          message={messageSource}
+          close={() => setMessageSource(null)}
+          copy={(text) => void copyMessageText(text, "Message source copied")}
         />
+      )}
+      {draft && (
+        <ComposerWindow
+          windowRef={composerWindow}
+          busy={busy}
+          close={() => saveDraft(false)}
+        >
+          {(detached) => (
+            <Composer
+              key={draftId}
+              detached={detached}
+              draft={draft}
+              setDraft={setDraft}
+              close={() => saveDraft(false)}
+              busy={busy}
+              send={() => void send()}
+              sendError={sendError}
+              accounts={accounts}
+              contacts={allItems.filter((i) => i.kind === "contacts")}
+              discard={() => {
+                if (!busy) {
+                  setDrafts((current) =>
+                    current.filter((i) => i.id !== draftId),
+                  );
+                  setDraft(null);
+                }
+              }}
+              save={() => saveDraft(true)}
+            />
+          )}
+        </ComposerWindow>
       )}
       {editItem && (
         <ItemEditor
@@ -2071,7 +2814,10 @@ function App() {
           save={saveItem}
           remove={removeItem}
           collections={allCollections.filter(
-            (collection) => !ignored(collection),
+            (collection) =>
+              !hiddenResources[editItem.kind].includes(
+                collectionKey(collection),
+              ),
           )}
           accounts={accounts}
         />
@@ -2086,6 +2832,53 @@ function App() {
         </div>
       )}
     </div>
+  );
+}
+
+function MessageSource({
+  message,
+  close,
+  copy,
+}: {
+  message: Message;
+  close: () => void;
+  copy: (text: string) => void;
+}) {
+  const { accountId, folder, uid } = message;
+  const [source, setSource] = useState<string | null>(
+    accountId ? null : message.html || message.body,
+  );
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (!accountId || !desktop) return;
+    let active = true;
+    void desktop.core<string>("message_source", accountId, { folder, uid }).then(
+      (text) => { if (active) setSource(text); },
+      (reason) => { if (active) setError(describeError(reason)); },
+    );
+    return () => { active = false; };
+  }, [accountId, folder, uid]);
+  return (
+    <Modal
+      title={accountId ? "Message source" : "Local message source"}
+      onClose={close}
+      className="message-source"
+    >
+      {source !== null ? (
+        <>
+          <div className="message-source-actions">
+            <Tool label="Copy source" onClick={() => copy(source)}>
+              <Copy size={17} />
+            </Tool>
+          </div>
+          <pre tabIndex={0}>{source}</pre>
+        </>
+      ) : (
+        <p className="message-source-status" role="status">
+          {error || "Loading message source…"}
+        </p>
+      )}
+    </Modal>
   );
 }
 

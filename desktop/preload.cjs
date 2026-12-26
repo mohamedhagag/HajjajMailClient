@@ -1,6 +1,8 @@
 const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("desktop", {
   openMailLink: (url) => ipcRenderer.invoke("open-mail-link", url),
+  takeMailtoLinks: () => ipcRenderer.invoke("take-mailto-links"),
+  copyMessageText: (text) => ipcRenderer.invoke("copy-message-text", text),
   googleOrganizer: (service, operation, account, data) =>
     ipcRenderer.invoke("google-organizer", service, operation, account, data),
   oauthAvailability: () => ipcRenderer.invoke("oauth-availability"),
@@ -25,12 +27,22 @@ contextBridge.exposeInMainWorld("desktop", {
     };
   },
   accounts: () => ipcRenderer.invoke("accounts"),
+  startupStatus: () => ipcRenderer.invoke("startup-status"),
+  setStartup: (enabled) => ipcRenderer.invoke("startup-set", enabled),
+  titleBarStatus: () => ipcRenderer.invoke("title-bar-status"),
+  setTitleBarHidden: (hidden) => ipcRenderer.invoke("title-bar-set", hidden),
+  titleBarAction: (action) => ipcRenderer.invoke("title-bar-action", action),
+  onWindowMaximized: (callback) => {
+    const handler = (_, maximized) => callback(maximized);
+    ipcRenderer.on("title-bar-maximized", handler);
+    return () => ipcRenderer.removeListener("title-bar-maximized", handler);
+  },
   saveAccount: (account, password, findDav) =>
     ipcRenderer.invoke("account-save", account, password, findDav),
   removeAccount: (id) => ipcRenderer.invoke("account-remove", id),
   core: (command, id, data = {}) =>
     ipcRenderer.invoke("core", command, id, data),
-  notify: (title, body) => ipcRenderer.invoke("notify", title, body),
+  notify: (title, body, target) => ipcRenderer.invoke("notify", title, body, target),
   theme: (theme) => ipcRenderer.invoke("theme", theme),
   unread: (count) => ipcRenderer.invoke("unread", count),
   onAction: (callback) => {

@@ -1,6 +1,6 @@
 {
   "name": "hajjaj-mail",
-  "version": "0.5.3",
+  "version": "0.5.34",
   "description": "A desktop workspace for mail, calendar, contacts and tasks",
   "author": "Hajjaj Mail",
   "main": "desktop/main.cjs",
@@ -39,6 +39,9 @@
     "linux": {
       "icon": "assets/app.png",
       "category": "Office",
+      "mimeTypes": [
+        "x-scheme-handler/mailto"
+      ],
       "syncDesktopName": true
     },
     "appImage": {
@@ -50,6 +53,9 @@
     "win": {
       "icon": "assets/app.png"
     },
+    "nsis": {
+      "include": "scripts/windows-mailto.nsh"
+    },
     "directories": {
       "output": "release"
     },
@@ -58,12 +64,17 @@
   "dependencies": {
     "@fontsource-variable/inter": "^6.0.0",
     "@fontsource-variable/manrope": "^6.0.0",
+    "@tiptap/core": "^3.35.3",
+    "@tiptap/extension-table": "^3.35.3",
+    "@tiptap/pm": "^3.35.3",
     "@tiptap/react": "^3.35.3",
     "@tiptap/starter-kit": "^3.35.3",
+    "darkreader": "^4.9.135",
     "dompurify": "^3.5.2",
     "ical.js": "^2.2.1",
     "lucide-react": "^1.96.0",
     "react": "^19.3.1",
+    "react-colorful": "^5.9.0",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {

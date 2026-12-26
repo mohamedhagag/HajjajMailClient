@@ -9,6 +9,12 @@ import {
 } from "react";
 import { collectionKey } from "./google-organizer";
 import {
+  EntityColorPicker,
+  entityStyle,
+  localCalendarKey,
+  type EntityColors,
+} from "./entity-colors";
+import {
   Archive,
   ArrowLeft,
   ArrowRight,
@@ -49,7 +55,7 @@ const RichComposer = lazy(() =>
     default: module.RichComposer,
   })),
 );
-import mark from "../assets/mark.svg";
+import mark from "../assets/app.png";
 
 export { mark };
 export const primary = [
@@ -96,12 +102,14 @@ export function Tool({
   children,
   disabled = false,
   active = false,
+  shortcut,
 }: {
   label: string;
   onClick: () => void;
   children: ReactNode;
   disabled?: boolean;
   active?: boolean;
+  shortcut?: string;
 }) {
   return (
     <button
@@ -109,6 +117,7 @@ export function Tool({
       type="button"
       title={label}
       aria-label={label}
+      aria-keyshortcuts={shortcut}
       disabled={disabled}
       onClick={onClick}
     >
@@ -142,12 +151,18 @@ export function Modal({
       className={["modal", wide && "wide", className].filter(Boolean).join(" ")}
       aria-label={title}
       onKeyDownCapture={(event) => {
-        if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+        if (
+          event.key !== "Escape" ||
+          event.nativeEvent.isComposing ||
+          !event.currentTarget.contains(event.target as Node)
+        )
+          return;
         event.preventDefault();
         event.stopPropagation();
         onClose();
       }}
       onCancel={(event) => {
+        if (event.target !== event.currentTarget) return;
         event.preventDefault();
         onClose();
       }}
@@ -232,6 +247,7 @@ export function Composer({
   contacts,
   discard,
   save,
+  detached = false,
 }: {
   draft: Draft;
   setDraft: (draft: Draft) => void;
@@ -243,6 +259,7 @@ export function Composer({
   contacts: Item[];
   discard: () => void;
   save: () => void;
+  detached?: boolean;
 }) {
   const files = useRef<HTMLInputElement>(null);
   const [error, setError] = useState("");
@@ -272,145 +289,172 @@ export function Composer({
     setDraft({ ...draft, files: next });
     if (files.current) files.current.value = "";
   }
-  return (
-    <Modal title="New message" onClose={close} wide>
-      <form
-        className="composer"
-        onSubmit={(event) => {
-          event.preventDefault();
-          send();
-        }}
-      >
-        <div className="compose-fields">
-          {accounts.length > 0 && (
-            <label>
-              From
-              <select
-                value={draft.accountId || accounts[0].id}
-                onChange={(e) =>
-                  setDraft({ ...draft, accountId: e.target.value })
-                }
-              >
-                {accounts.map((a) => (
-                  <option value={a.id} key={a.id}>
-                    {a.email}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
+  const form = (
+    <form
+      className="composer"
+      onKeyDownCapture={(event) => {
+        if (
+          event.key !== "Enter" ||
+          !(event.ctrlKey || event.metaKey) ||
+          event.altKey ||
+          event.shiftKey ||
+          event.nativeEvent.isComposing ||
+          event.defaultPrevented
+        )
+          return;
+        // Handle the send shortcut before the rich editor can insert a hard break.
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat && !busy) send();
+      }}
+      onSubmit={(event) => {
+        event.preventDefault();
+        send();
+      }}
+    >
+      <div className="compose-fields">
+        {accounts.length > 0 && (
           <label>
-            To
-            <input
-              aria-label="To"
-              autoFocus
-              required
-              value={draft.to}
-              list="recipient-list"
-              onChange={(e) => setDraft({ ...draft, to: e.target.value })}
-            />
-            <button
-              type="button"
-              className="quiet"
-              onClick={() => setExpanded(!expanded)}
+            From
+            <select
+              value={draft.accountId || accounts[0].id}
+              onChange={(e) =>
+                setDraft({ ...draft, accountId: e.target.value })
+              }
             >
-              {expanded ? "Hide Cc/Bcc" : "Cc/Bcc"}
-            </button>
-          </label>
-          <datalist id="recipient-list">
-            {contacts
-              .filter((c) => c.email)
-              .map((c) => (
-                <option key={c.id} value={c.email}>
-                  {c.title}
+              {accounts.map((a) => (
+                <option value={a.id} key={a.id}>
+                  {a.email}
                 </option>
               ))}
-          </datalist>
-          {expanded && (
-            <>
-              <label>
-                Cc
-                <input
-                  value={draft.cc}
-                  onChange={(e) => setDraft({ ...draft, cc: e.target.value })}
-                />
-              </label>
-              <label>
-                Bcc
-                <input
-                  value={draft.bcc}
-                  onChange={(e) => setDraft({ ...draft, bcc: e.target.value })}
-                />
-              </label>
-            </>
-          )}
-          <label>
-            Subject
-            <input
-              value={draft.subject}
-              onChange={(e) => setDraft({ ...draft, subject: e.target.value })}
-            />
+            </select>
           </label>
-        </div>
-        <Suspense fallback={<p className="subtle">Opening composer…</p>}>
-          <RichComposer
-            draft={draft}
-            onChange={(body, html) => setDraft({ ...draft, body, html })}
-          />
-        </Suspense>
-        {draft.files.length > 0 && (
-          <div className="file-list">
-            {draft.files.map((file, index) => (
-              <div key={index}>
-                <File size={15} />
-                {file.name}
-                <Tool
-                  label={`Remove ${file.name}`}
-                  onClick={() =>
-                    setDraft({
-                      ...draft,
-                      files: draft.files.filter((_, i) => i !== index),
-                    })
-                  }
-                >
-                  <X size={15} />
-                </Tool>
-              </div>
-            ))}
-          </div>
         )}
-        {(error || sendError) && (
-          <p className="error" role="alert">
-            {error || sendError}
-          </p>
-        )}
-        <footer>
-          <button className="primary" disabled={busy}>
-            <Send size={17} />
-            {busy ? "Queueing…" : "Send"}
-          </button>
-          <Tool label="Attach files" onClick={() => files.current?.click()}>
-            <Paperclip size={18} />
-          </Tool>
+        <label>
+          To
           <input
-            type="file"
-            ref={files}
-            multiple
-            hidden
-            onChange={(e) => {
-              void addFiles(e.target.files).catch(() =>
-                setError("Could not read the attachment."),
-              );
-            }}
+            aria-label="To"
+            autoFocus
+            required
+            value={draft.to}
+            list="recipient-list"
+            onChange={(e) => setDraft({ ...draft, to: e.target.value })}
           />
-          <button className="quiet" type="button" onClick={save}>
-            Save draft
+          <button
+            type="button"
+            className="quiet"
+            onClick={() => setExpanded(!expanded)}
+          >
+            {expanded ? "Hide Cc/Bcc" : "Cc/Bcc"}
           </button>
-          <Tool label="Discard draft" onClick={discard}>
-            <Trash2 size={17} />
-          </Tool>
-        </footer>
-      </form>
+        </label>
+        <datalist id="recipient-list">
+          {contacts
+            .filter((c) => c.email)
+            .map((c) => (
+              <option key={c.id} value={c.email}>
+                {c.title}
+              </option>
+            ))}
+        </datalist>
+        {expanded && (
+          <>
+            <label>
+              Cc
+              <input
+                value={draft.cc}
+                onChange={(e) => setDraft({ ...draft, cc: e.target.value })}
+              />
+            </label>
+            <label>
+              Bcc
+              <input
+                value={draft.bcc}
+                onChange={(e) => setDraft({ ...draft, bcc: e.target.value })}
+              />
+            </label>
+          </>
+        )}
+        <label>
+          Subject
+          <input
+            value={draft.subject}
+            onChange={(e) => setDraft({ ...draft, subject: e.target.value })}
+          />
+        </label>
+      </div>
+      <Suspense fallback={<p className="subtle">Opening composer…</p>}>
+        <RichComposer
+          draft={draft}
+          onChange={(body, html) => setDraft({ ...draft, body, html })}
+          onFontSizeChange={(fontSize) => setDraft({ ...draft, fontSize })}
+        />
+      </Suspense>
+      {draft.files.length > 0 && (
+        <div className="file-list">
+          {draft.files.map((file, index) => (
+            <div key={index}>
+              <File size={15} />
+              {file.name}
+              <Tool
+                label={`Remove ${file.name}`}
+                onClick={() =>
+                  setDraft({
+                    ...draft,
+                    files: draft.files.filter((_, i) => i !== index),
+                  })
+                }
+              >
+                <X size={15} />
+              </Tool>
+            </div>
+          ))}
+        </div>
+      )}
+      {(error || sendError) && (
+        <p className="error" role="alert">
+          {error || sendError}
+        </p>
+      )}
+      <footer>
+        <button
+          className="primary"
+          type="submit"
+          title={`Send (${mod}+Enter)`}
+          aria-keyshortcuts="Control+Enter Meta+Enter"
+          disabled={busy}
+        >
+          <Send size={17} />
+          {busy ? "Queueing…" : "Send"}
+        </button>
+        <Tool label="Attach files" onClick={() => files.current?.click()}>
+          <Paperclip size={18} />
+        </Tool>
+        <input
+          type="file"
+          ref={files}
+          multiple
+          hidden
+          onChange={(e) => {
+            void addFiles(e.target.files).catch(() =>
+              setError("Could not read the attachment."),
+            );
+          }}
+        />
+        <button className="quiet" type="button" onClick={save}>
+          Save draft
+        </button>
+        <Tool label="Discard draft" onClick={discard}>
+          <Trash2 size={17} />
+        </Tool>
+      </footer>
+    </form>
+  );
+  return detached ? (
+    form
+  ) : (
+    <Modal title="New message" onClose={close} wide>
+      {form}
     </Modal>
   );
 }
@@ -731,9 +775,11 @@ export function Organizer({
   contactMail,
   calendarMonth: current,
   setCalendarMonth: setCurrent,
-  calendars,
-  ignoredCalendars,
-  setCalendarVisible,
+  resources,
+  resourceAccounts,
+  calendarColors,
+  hiddenResources,
+  setResourceVisible,
   syncIssue,
 }: {
   kind: Exclude<View, "mail">;
@@ -747,9 +793,11 @@ export function Organizer({
   contactMail: (email: string) => void;
   calendarMonth: Date;
   setCalendarMonth: (month: Date) => void;
-  calendars: Collection[];
-  ignoredCalendars: string[];
-  setCalendarVisible: (collection: Collection, visible: boolean) => void;
+  resources: Collection[];
+  resourceAccounts: Account[];
+  calendarColors: EntityColors;
+  hiddenResources: string[];
+  setResourceVisible: (collection: Collection, visible: boolean) => void;
   syncIssue?: string;
 }) {
   const [day, setDay] = useState(() => dayKey());
@@ -764,6 +812,76 @@ export function Organizer({
   const title = kind[0].toUpperCase() + kind.slice(1);
   const itemName =
     kind === "calendar" ? "event" : kind === "contacts" ? "contact" : "task";
+  const resourcesTitle =
+    kind === "calendar"
+      ? "Calendars"
+      : kind === "contacts"
+        ? "Address books"
+        : "Task lists";
+  const resourceName = (resource: Collection) =>
+    resource.googleId && kind !== "contacts"
+      ? `${resource.name} · Google`
+      : resource.name;
+  const displayedNames = resources.map(resourceName);
+  const resourcePanel = (
+    <aside className="resource-sidebar" aria-label={resourcesTitle}>
+      <h2>{resourcesTitle}</h2>
+      <div className="resource-options">
+        {kind === "calendar" && (
+          <div className="calendar-preference">
+            <span className="local-calendar-name">On this device</span>
+            <EntityColorPicker
+              name="On this device"
+              id={localCalendarKey}
+              colors={calendarColors}
+            />
+          </div>
+        )}
+        {resources.length === 0 && (
+          <p className="subtle resource-empty">
+            No synced {resourcesTitle.toLowerCase()}
+          </p>
+        )}
+        {resources.map((resource) => {
+          const id = collectionKey(resource);
+          const name = resourceName(resource);
+          const account = resourceAccounts.find(
+            (item) => item.id === resource.accountId,
+          );
+          const duplicate =
+            displayedNames.indexOf(name) !== displayedNames.lastIndexOf(name);
+          return (
+            <div className="calendar-preference" key={id}>
+              <label title={account ? `${name} · ${account.email}` : name}>
+                <input
+                  type="checkbox"
+                  checked={!hiddenResources.includes(id)}
+                  onChange={(event) =>
+                    setResourceVisible(resource, event.target.checked)
+                  }
+                />
+                <span>
+                  {name}
+                  {duplicate && account && (
+                    <small className="resource-account">{account.email}</small>
+                  )}
+                </span>
+              </label>
+              {kind === "calendar" && (
+                <EntityColorPicker
+                  name={
+                    duplicate && account ? `${name} (${account.email})` : name
+                  }
+                  id={id}
+                  colors={calendarColors}
+                />
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </aside>
+  );
   const blank = (
     <Empty
       title={`No ${itemName}s`}
@@ -793,6 +911,12 @@ export function Organizer({
     [items, kind, bounds[0], bounds[1], query],
   );
   const selected = occurrences.filter((item) => item.date.slice(0, 10) === day);
+  const eventStyle = (item: Item) =>
+    entityStyle(
+      calendarColors.color(
+        item.collection ? collectionKey(item.collection) : localCalendarKey,
+      ),
+    );
   const editSeries = (occurrence: Item) =>
     edit(items.find((item) => item.id === occurrence.id) ?? occurrence);
   return (
@@ -808,39 +932,17 @@ export function Organizer({
                 : "Lists, due dates, and reminders"}
           </p>
         </div>
-        {kind === "calendar" && calendars.length > 0 && (
-          <details className="calendar-visibility">
-            <summary className="quiet">Calendars</summary>
-            <div className="calendar-visibility-panel">
-              {calendars.map((calendar) => {
-                const id = collectionKey(calendar);
-                return (
-                  <label key={id}>
-                    <input
-                      type="checkbox"
-                      checked={!ignoredCalendars.includes(id)}
-                      onChange={(event) =>
-                        setCalendarVisible(calendar, event.target.checked)
-                      }
-                    />
-                    <span>
-                      {calendar.name}
-                      {calendar.googleId ? " · Google" : ""}
-                    </span>
-                  </label>
-                );
-              })}
-            </div>
-          </details>
-        )}
         <Tool label="Sync collections" onClick={sync}>
           <RefreshCw size={18} className={syncing ? "spin" : ""} />
         </Tool>
         <button
-          className="primary"
+          className="primary organizer-add"
+          type="button"
+          aria-label={`New ${itemName}`}
+          title={`New ${itemName}`}
           onClick={() => add(kind === "calendar" ? day : undefined)}
         >
-          <Plus size={18} /> New {itemName}
+          <Plus size={18} aria-hidden="true" />
         </button>
       </div>
       {syncIssue && (
@@ -900,139 +1002,187 @@ export function Organizer({
                   (item) => item.date.slice(0, 10) === key,
                 );
                 return (
-                  <button
+                  <div
                     key={key}
                     className={`day ${date.getMonth() !== current.getMonth() ? "outside" : ""} ${day === key ? "selected" : ""}`}
-                    aria-pressed={day === key}
-                    aria-label={`${date.toDateString()}, ${events.length} events`}
-                    onClick={() => setDay(key)}
                   >
-                    <span className={key === dayKey() ? "today" : ""}>
-                      {date.getDate()}
-                    </span>
+                    <button
+                      type="button"
+                      className="day-target"
+                      aria-haspopup="dialog"
+                      aria-current={key === dayKey() ? "date" : undefined}
+                      aria-label={`New event on ${date.toDateString()}`}
+                      onClick={() => {
+                        setDay(key);
+                        add(key);
+                      }}
+                    >
+                      <span className={key === dayKey() ? "today" : ""}>
+                        {date.getDate()}
+                      </span>
+                    </button>
                     {events.slice(0, 2).map((item) => (
-                      <small key={item.id + item.date}>{item.title}</small>
+                      <button
+                        key={item.id + item.date}
+                        type="button"
+                        className="calendar-event-chip"
+                        style={eventStyle(item)}
+                        title={item.title}
+                        aria-haspopup="dialog"
+                        onClick={() => {
+                          setDay(key);
+                          editSeries(item);
+                        }}
+                      >
+                        {item.title}
+                      </button>
                     ))}
-                  </button>
+                    {events.length > 2 && (
+                      <button
+                        type="button"
+                        className="calendar-more-events"
+                        onClick={() => setDay(key)}
+                      >
+                        +{events.length - 2} more
+                      </button>
+                    )}
+                  </div>
                 );
               })}
             </div>
           </div>
-          <aside className="agenda">
-            <h3>
-              {new Date(day + "T12:00").toLocaleDateString(undefined, {
-                weekday: "long",
-                month: "long",
-                day: "numeric",
-              })}
-            </h3>
-            {selected.length === 0 ? (
-              <p className="subtle">No events on this day.</p>
-            ) : (
-              selected.map((item) => (
-                <button
-                  className="agenda-event"
-                  key={item.id + item.date}
-                  onClick={() => editSeries(item)}
-                >
-                  <strong>{item.title}</strong>
-                  <small>
-                    {item.date.includes("T")
-                      ? new Date(item.date).toLocaleTimeString(undefined, {
-                          hour: "numeric",
-                          minute: "2-digit",
-                        })
-                      : "All day"}
-                  </small>
-                </button>
-              ))
-            )}
-          </aside>
-        </div>
-      ) : kind === "contacts" ? (
-        <div className="organizer-list">
-          {filtered.length === 0
-            ? blank
-            : filtered
-                .sort((a, b) => a.title.localeCompare(b.title))
-                .map((item) => (
-                  <div className="organizer-row" key={item.id}>
-                    <Avatar name={item.title} />
-                    <button className="row-main" onClick={() => edit(item)}>
-                      <strong>{item.title}</strong>
-                      <small>{item.email || item.detail}</small>
-                    </button>
-                    {item.email && (
-                      <Tool
-                        label={`Email ${item.title}`}
-                        onClick={() => contactMail(item.email)}
-                      >
-                        <Mail size={18} />
-                      </Tool>
-                    )}
-                    <Tool
-                      label={`Edit ${item.title}`}
-                      onClick={() => edit(item)}
-                    >
-                      <PencilLine size={17} />
-                    </Tool>
-                  </div>
-                ))}
+          <div className="organizer-side">
+            {resourcePanel}
+            <aside className="agenda">
+              <h3>
+                {new Date(day + "T12:00").toLocaleDateString(undefined, {
+                  weekday: "long",
+                  month: "long",
+                  day: "numeric",
+                })}
+              </h3>
+              {selected.length === 0 ? (
+                <p className="subtle">No events on this day.</p>
+              ) : (
+                selected.map((item) => (
+                  <button
+                    className="agenda-event"
+                    style={eventStyle(item)}
+                    key={item.id + item.date}
+                    onClick={() => editSeries(item)}
+                  >
+                    <strong>{item.title}</strong>
+                    <small>
+                      {item.date.includes("T")
+                        ? new Date(item.date).toLocaleTimeString(undefined, {
+                            hour: "numeric",
+                            minute: "2-digit",
+                          })
+                        : "All day"}
+                    </small>
+                  </button>
+                ))
+              )}
+            </aside>
+          </div>
         </div>
       ) : (
-        <>
-          <div className="tabs organizer-tabs">
-            {["All", "Open", "Completed"].map((value) => (
-              <button
-                key={value}
-                className={taskFilter === value ? "current" : ""}
-                onClick={() => setTaskFilter(value)}
-              >
-                {value}
-              </button>
-            ))}
-          </div>
-          <div className="organizer-list">
-            {filtered.length === 0
-              ? blank
-              : filtered
-                  .filter(
-                    (item) =>
-                      taskFilter === "All" ||
-                      item.done === (taskFilter === "Completed"),
-                  )
-                  .map((item) => (
-                    <div className="organizer-row" key={item.id}>
-                      <button
-                        className={`task-check ${item.done ? "done" : ""}`}
-                        aria-label={
-                          item.done ? "Mark incomplete" : "Mark complete"
-                        }
-                        aria-pressed={item.done}
-                        onClick={() => toggle(item)}
-                      >
-                        {item.done && <Check size={15} />}
-                      </button>
-                      <button className="row-main" onClick={() => edit(item)}>
-                        <strong className={item.done ? "completed" : ""}>
-                          {item.title}
-                        </strong>
-                        <small>
-                          {item.date
-                            ? `Due ${item.date.slice(0, 10)}`
-                            : item.detail}
-                        </small>
-                      </button>
-                      <Tool
-                        label={`Edit ${item.title}`}
-                        onClick={() => edit(item)}
-                      >
-                        <PencilLine size={17} />
-                      </Tool>
-                    </div>
+        <div className="organizer-layout">
+          <div className="organizer-main">
+            {kind === "contacts" ? (
+              <div className="organizer-list">
+                {filtered.length === 0
+                  ? blank
+                  : filtered
+                      .sort((a, b) => a.title.localeCompare(b.title))
+                      .map((item) => (
+                        <div className="organizer-row" key={item.id}>
+                          <Avatar name={item.title} />
+                          <button
+                            className="row-main"
+                            onClick={() => edit(item)}
+                          >
+                            <strong>{item.title}</strong>
+                            <small>{item.email || item.detail}</small>
+                          </button>
+                          {item.email && (
+                            <Tool
+                              label={`Email ${item.title}`}
+                              onClick={() => contactMail(item.email)}
+                            >
+                              <Mail size={18} />
+                            </Tool>
+                          )}
+                          <Tool
+                            label={`Edit ${item.title}`}
+                            onClick={() => edit(item)}
+                          >
+                            <PencilLine size={17} />
+                          </Tool>
+                        </div>
+                      ))}
+              </div>
+            ) : (
+              <>
+                <div className="tabs organizer-tabs">
+                  {["All", "Open", "Completed"].map((value) => (
+                    <button
+                      key={value}
+                      className={taskFilter === value ? "current" : ""}
+                      onClick={() => setTaskFilter(value)}
+                    >
+                      {value}
+                    </button>
                   ))}
+                </div>
+                <div className="organizer-list">
+                  {filtered.length === 0
+                    ? blank
+                    : filtered
+                        .filter(
+                          (item) =>
+                            taskFilter === "All" ||
+                            item.done === (taskFilter === "Completed"),
+                        )
+                        .map((item) => (
+                          <div className="organizer-row" key={item.id}>
+                            <button
+                              className={`task-check ${item.done ? "done" : ""}`}
+                              aria-label={
+                                item.done ? "Mark incomplete" : "Mark complete"
+                              }
+                              aria-pressed={item.done}
+                              onClick={() => toggle(item)}
+                            >
+                              {item.done && <Check size={15} />}
+                            </button>
+                            <button
+                              className="row-main"
+                              onClick={() => edit(item)}
+                            >
+                              <strong className={item.done ? "completed" : ""}>
+                                {item.title}
+                              </strong>
+                              <small>
+                                {item.date
+                                  ? `Due ${item.date.slice(0, 10)}`
+                                  : item.detail}
+                              </small>
+                            </button>
+                            <Tool
+                              label={`Edit ${item.title}`}
+                              onClick={() => edit(item)}
+                            >
+                              <PencilLine size={17} />
+                            </Tool>
+                          </div>
+                        ))}
+                </div>
+              </>
+            )}
           </div>
-        </>
+          {resourcePanel}
+        </div>
       )}
     </section>
   );

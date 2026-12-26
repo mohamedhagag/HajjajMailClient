@@ -134,6 +134,8 @@ async function build(target) {
     }
     if (target === "appimage") {
       await node(path.join(__dirname, "package-appimage.cjs"));
+    } else if (target === "release" && process.platform === "win32") {
+      await runCli("electron-builder", "electron-builder", "--win", "nsis");
     } else if (packaging) {
       await runCli("electron-builder", "electron-builder", "--dir");
     }

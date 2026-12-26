@@ -15,7 +15,11 @@ Open **Settings → Accounts → Add account** to connect a mailbox. The sample 
 
 Run `npm run web` to work on the sample workspace in a browser. Live accounts, the tray, and native notifications are available in the desktop app. Run `npm run package` to make an unpacked desktop build for the current OS and architecture.
 
+On Windows and macOS, run `npm run package:release` on the target OS to build the desktop app with Gmail sign-in. Open **Settings → Startup → Start on login** to launch the packaged app in the tray or menu bar when you sign in. For reliable macOS login-item behavior, sign and notarize the app. [Electron login item settings](https://www.electronjs.org/docs/latest/api/app#appsetloginitemsettingssettings-macos-windows)
+
 On Linux x86-64 or ARM64, run `npm run package:appimage` to build a Gmail-enabled AppImage for the host architecture. The first build uses Podman or Docker to compile the AppImage runtime. The executable AppImage is written to `release/` and falls back to temporary extraction automatically when mounting is unavailable.
+
+The Linux AppImage advertises `mailto:` support when integrated into the desktop. Set Hajjaj Mail as your default email client in your desktop settings. On Windows, the release installer registers Hajjaj Mail for `MAILTO`. Choose it under **Settings → Apps → Default apps** after installation. Email links open a new draft even when Hajjaj Mail is running in the tray.
 
 Each build command increments the patch version once and keeps the npm and Rust manifests and lockfiles in sync. The Vite development server started with `npm run web` leaves the version alone.
 
@@ -33,7 +37,9 @@ Open **Settings → Accounts → Add account**, choose **Gmail**, and continue i
 
 Google asks for Gmail, Calendar, Contacts, and Tasks access in the same sign-in flow. Hajjaj Mail discovers and syncs the services you approve. If you connected Gmail before this update, connect the same address again in Settings to grant the new permissions. Google Contacts syncs read-only, including names, email addresses, and postal addresses. Google Tasks and writable Google calendars can be edited from the app.
 
-To ignore a Google or CalDAV calendar, open **Calendar → Calendars** and uncheck it. This hides its events, stops its reminders in Hajjaj Mail, and skips it during sync. Check it again to resume. This setting is saved on the device.
+Calendar, Contacts, and Tasks each have a resource sidebar. Uncheck a calendar, address book, or task list to hide it on this device. Check it again to resume showing and syncing it. A CalDAV collection that serves both events and tasks can be hidden independently in each view.
+
+Accounts and calendars are assigned colors automatically. Change an account’s color in **Settings → Accounts**, or pick a calendar color in the Calendar sidebar.
 
 ### Configure the release once
 
@@ -56,7 +62,7 @@ Run `npm run package:release` to require and bundle the Gmail registration. A bu
 
 ## Compose and send offline
 
-The editor saves rich text as part of a draft. Outgoing messages include an HTML version and a plain-text version. The toolbar supports emphasis, links, lists, block quotes, and undo/redo. Use the usual keyboard shortcuts for bold, italic, and underline.
+The desktop editor opens in its own window and saves rich text as part of a draft. Outgoing messages include HTML and plain-text versions encoded as UTF-8. Each paragraph automatically follows its first strong directional character. Choose **LTR** or **RTL** to override it, or **Auto** to restore detection. Use **Table** to insert a table and manage rows, columns, headers, and cells.
 
 **Send** saves messages and attachments in the SQLite outbox before submission. While the app is running, including in the tray, it retries connection failures and transient SMTP rejections. Quit and reopen to resume the queue. Open **Outbox** to retry or cancel a message. Interrupted SMTP submissions whose delivery cannot be verified require confirmation before retrying.
 
