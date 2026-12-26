@@ -1343,9 +1343,14 @@ input[type="checkbox"] {
   color: var(--accent-text);
   background: var(--tint);
 }
-.gmail-icon {
-  color: var(--danger);
-  background: var(--hover);
+.provider-logo {
+  display: block;
+  width: 37px;
+  height: 37px;
+  flex: 0 0 auto;
+  border-radius: 9px;
+  object-fit: contain;
+  box-shadow: 0 0 0 1px var(--line);
 }
 .settings-empty {
   padding: 17px;

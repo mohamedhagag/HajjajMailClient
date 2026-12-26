@@ -18,6 +18,9 @@ import {
 import { ColorPicker } from "./color-picker";
 import { FontSizeSelect } from "./composer-font-size";
 import { Avatar, Modal, type Theme } from "./components";
+import gmailLogo from "./provider-logos/gmail.png";
+import yahooLogo from "./provider-logos/yahoo.png";
+import zohoLogo from "./provider-logos/zoho.png";
 import {
   EntityColorPicker,
   entityStyle,
@@ -74,6 +77,7 @@ const mailPresets = [
     hint: "Connect with a Yahoo app password",
     instructions: "Generate an app password in Yahoo Account Security and enter it here.",
     passwordLabel: "Yahoo app password",
+    logo: yahooLogo,
     imapHost: "imap.mail.yahoo.com",
     smtpHost: "smtp.mail.yahoo.com",
   },
@@ -82,11 +86,19 @@ const mailPresets = [
     hint: "Use Zoho’s IMAP and SMTP settings",
     instructions: "Enable IMAP in Zoho Mail. Check your Zoho server settings for your region and account type. Use an app password if your account requires one.",
     passwordLabel: "Password or app password",
+    logo: zohoLogo,
     imapHost: "imap.zoho.com",
     smtpHost: "smtp.zoho.com",
   },
 ] as const;
 type MailPreset = (typeof mailPresets)[number];
+
+function accountLogo(account: Account) {
+  const host = account.imapHost.toLowerCase();
+  if (account.provider === "gmail" || host === "imap.gmail.com") return gmailLogo;
+  if (host === "imap.mail.yahoo.com") return yahooLogo;
+  if (/^imap(?:pro)?\.zoho\.[a-z.]+$/.test(host)) return zohoLogo;
+}
 
 type SettingsProps = {
   close: () => void;
@@ -698,9 +710,7 @@ function Accounts({
               disabled={!gmailAvailable}
               onClick={() => openEditor({ ...blankAccount, provider: "gmail" })}
             >
-              <span className="settings-icon gmail-icon">
-                <Mail size={20} aria-hidden="true" />
-              </span>
+              <img className="provider-logo" src={gmailLogo} alt="" />
               <span className="account-summary">
                 <strong>Gmail</strong>
                 <small>
@@ -725,9 +735,7 @@ function Accounts({
                   smtpMode: "tls",
                 }, option)}
               >
-                <span className="settings-icon">
-                  <Mail size={20} aria-hidden="true" />
-                </span>
+                <img className="provider-logo" src={option.logo} alt="" />
                 <span className="account-summary">
                   <strong>{option.name}</strong>
                   <small>{option.hint}</small>
@@ -1069,29 +1077,36 @@ function Accounts({
       </div>
       <div className="settings-list">
         {accounts.length ? (
-          accounts.map((account) => (
-            <button
-              className="account-link"
-              type="button"
-              key={account.id}
-              style={entityStyle(accountColors.color(account.id))}
-              onClick={() => openEditor(account)}
-            >
-              <Avatar name={account.name} size={35} />
-              <span className="account-summary">
-                <strong>{account.name}</strong>
-                <small>{account.email}</small>
-              </span>
-              <span className="account-type">
-                {account.provider === "gmail"
-                  ? "Gmail"
-                  : account.provider === "outlook"
-                    ? "Outlook"
-                    : "IMAP"}
-              </span>
-              <ChevronRight size={16} aria-hidden="true" />
-            </button>
-          ))
+          accounts.map((account) => {
+            const logo = accountLogo(account);
+            return (
+              <button
+                className="account-link"
+                type="button"
+                key={account.id}
+                style={entityStyle(accountColors.color(account.id))}
+                onClick={() => openEditor(account)}
+              >
+                {logo ? (
+                  <img className="provider-logo" src={logo} alt="" />
+                ) : (
+                  <Avatar name={account.name} size={35} />
+                )}
+                <span className="account-summary">
+                  <strong>{account.name}</strong>
+                  <small>{account.email}</small>
+                </span>
+                <span className="account-type">
+                  {account.provider === "gmail"
+                    ? "Gmail"
+                    : account.provider === "outlook"
+                      ? "Outlook"
+                      : "IMAP"}
+                </span>
+                <ChevronRight size={16} aria-hidden="true" />
+              </button>
+            );
+          })
         ) : (
           <div className="settings-empty">
             <span className="settings-icon">

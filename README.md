@@ -33,6 +33,8 @@ Open **Settings → Accounts → Add account** and choose your provider.
 
 ![Hajjaj Mail setup options for Gmail, Yahoo Mail, Zoho Mail, and other mail servers](docs/screenshots/accounts.png)
 
+Provider icons are sourced from the official app listings. [Gmail](https://apps.apple.com/us/app/gmail-email-by-google/id422689480) · [Yahoo Mail](https://apps.apple.com/us/app/yahoo-mail-your-email-inbox/id577586159) · [Zoho Mail](https://apps.apple.com/us/app/zoho-mail-email-and-calendar/id909262651)
+
 - **Gmail** opens Google sign-in in your browser. Approve the services you want Hajjaj Mail to access.
 - **Yahoo Mail** fills in `imap.mail.yahoo.com:993` and `smtp.mail.yahoo.com:465` with implicit TLS. Enter your full Yahoo address and an app password from Yahoo Account Security. [Yahoo Mail settings](https://help.yahoo.com/kb/imap-settings-sln4075.html)
 - **Zoho Mail** fills in `imap.zoho.com:993` and `smtp.zoho.com:465` with implicit TLS. Enable IMAP in Zoho and check the server settings shown in your mailbox. Paid organization accounts and regional data centers can use different hosts. Edit the preset as needed and use an app-specific password when required. New free-plan accounts may lack IMAP access. [Zoho Mail settings](https://www.zoho.com/mail/help/imap-access.html)
