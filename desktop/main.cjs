@@ -134,6 +134,13 @@ function run(input) {
     });
     child.on("error", (error) => {
       clearTimeout(timeout);
+      if (error.code === "ENOENT" && process.platform === "win32" && process.env.PORTABLE_EXECUTABLE_FILE) {
+        reject(new Error(
+          "The portable mail engine is missing. Quit Hajjaj Mail from the tray, then reopen the portable EXE.",
+          { cause: error },
+        ));
+        return;
+      }
       reject(error);
     });
     child.on("close", () => {

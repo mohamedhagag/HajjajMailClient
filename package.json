@@ -1,6 +1,6 @@
 {
   "name": "hajjaj-mail",
-  "version": "0.5.38",
+  "version": "0.5.39",
   "description": "A desktop workspace for mail, calendar, contacts and tasks",
   "author": "Hajjaj Mail",
   "main": "desktop/main.cjs",
@@ -55,10 +55,13 @@
       "icon": "assets/app.png"
     },
     "nsis": {
+      "artifactName": "Hajjaj-Mail-${version}-${arch}-Setup.${ext}",
       "include": "scripts/windows-mailto.nsh"
     },
     "portable": {
-      "artifactName": "Hajjaj-Mail-${version}-${arch}-Portable.${ext}"
+      "artifactName": "Hajjaj-Mail-${version}-${arch}-Portable.${ext}",
+      "unpackDirName": true,
+      "useZip": true
     },
     "directories": {
       "output": "release"

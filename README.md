@@ -6,14 +6,15 @@ A desktop workspace for IMAP mail, SMTP submission, CalDAV calendars and tasks, 
 
 ## Run
 
-The [latest GitHub release](https://github.com/mohamedhagag/HajjajMailClient/releases/latest) offers two downloads.
+Download Hajjaj Mail from [GitHub Releases](https://github.com/mohamedhagag/HajjajMailClient/releases).
 
 | Platform | Download | How to open |
 | --- | --- | --- |
-| Linux x86-64 | AppImage | Make it executable in your file manager, then open it. |
-| Windows x64 | Portable `.exe` | Open the executable directly. |
+| Linux x86-64 | [v0.5.38 AppImage](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.38/Hajjaj-Mail-0.5.38-x86_64.AppImage) | Make it executable in your file manager, then open it. |
+| Windows x64 | [v0.5.39 Setup EXE](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.39/Hajjaj-Mail-0.5.39-x64-Setup.exe) | Run it once to install and launch Hajjaj Mail and create shortcuts. |
+| Windows x64 | [v0.5.39 Portable EXE](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.39/Hajjaj-Mail-0.5.39-x64-Portable.exe) | Open the executable directly. |
 
-Both downloads use hosted Gmail sign-in. You don’t need to create or enter an OAuth client ID. The [build guide](docs/builds.md) also covers the Windows installer, Linux ARM64, and macOS.
+These downloads use hosted Gmail sign-in. You don’t need to create or enter an OAuth client ID. The [build guide](docs/builds.md) covers packaging for Windows, Linux, and macOS.
 
 Use Node.js 22.12+ and a stable Rust toolchain. You may need the OpenSSL development package and `pkg-config` on Linux.
 
