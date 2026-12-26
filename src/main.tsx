@@ -1,8 +1,10 @@
 import {
+  Fragment,
   useCallback,
   useDeferredValue,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -179,6 +181,9 @@ function compareMessages(a: Message, b: Message, order: MessageSort) {
 }
 
 function App() {
+  useLayoutEffect(() => {
+    document.getElementById("app-startup")?.remove();
+  }, []);
   const [theme, setTheme] = useState<Theme>(() => stored("theme", "system"));
   const [titleBar, setTitleBar] = useState<TitleBarStatus | null>(null);
   useEffect(() => {
@@ -1511,6 +1516,35 @@ function App() {
     }
   }
 
+  function headerAddresses(addresses: string[], item: Message) {
+    return addresses.filter(Boolean).map((address, index) => {
+      const compose = () =>
+        openComposer({ to: address, ...(item.accountId && { accountId: item.accountId }) }, true);
+      const actions = [
+        { label: "New message", icon: <Mail size={16} />, run: compose },
+        {
+          label: "Copy address",
+          icon: <Copy size={16} />,
+          run: () => void copyMessageText(address, "Email address copied"),
+        },
+      ];
+      return (
+        <Fragment key={`${index}:${address}`}>
+          {index > 0 && ", "}
+          <button
+            type="button"
+            className="message-address"
+            onClick={compose}
+            onContextMenu={(event) => openContext(event, "Email address", actions)}
+            onKeyDown={(event) => openContext(event, "Email address", actions)}
+          >
+            {address}
+          </button>
+        </Fragment>
+      );
+    });
+  }
+
   function openContentMenu(item: Message, menu: MessageContentMenu) {
     const { x, y, anchor, selection, link, reloadDisplay } = menu;
     const actions: MenuAction[] = [];
@@ -2523,25 +2557,25 @@ function App() {
                         <Avatar name={message.from} size={47} />
                         <div>
                           <strong>{message.from}</strong>
-                          <span>{message.address}</span>
+                          {headerAddresses([message.address], message)}
                           {(recipientAddresses.length > 0 || copiedAddresses.length > 0 || showMailbox) && (
                             <dl className="message-recipients">
                               {recipientAddresses.length > 0 && (
                                 <>
                                   <dt>To</dt>
-                                  <dd>{recipientAddresses.join(", ")}</dd>
+                                  <dd>{headerAddresses(recipientAddresses, message)}</dd>
                                 </>
                               )}
                               {copiedAddresses.length > 0 && (
                                 <>
                                   <dt>Cc</dt>
-                                  <dd>{copiedAddresses.join(", ")}</dd>
+                                  <dd>{headerAddresses(copiedAddresses, message)}</dd>
                                 </>
                               )}
                               {showMailbox && (
                                 <>
                                   <dt>Mailbox</dt>
-                                  <dd>{mailboxAddress}</dd>
+                                  <dd>{headerAddresses([mailboxAddress ?? ""], message)}</dd>
                                 </>
                               )}
                             </dl>

@@ -832,6 +832,27 @@ h1 {
   margin: 0;
   overflow-wrap: anywhere;
 }
+.message-address {
+  max-width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 11px;
+  text-align: start;
+  overflow-wrap: anywhere;
+  vertical-align: baseline;
+  cursor: pointer;
+}
+.sender > div > .message-address {
+  justify-self: start;
+}
+.message-address:hover,
+.message-address:focus-visible {
+  text-decoration: underline;
+}
 .collection-art {
   isolation: isolate;
   position: relative;

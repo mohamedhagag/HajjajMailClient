@@ -43,6 +43,8 @@ let gmailBroker = null;
 let accountWrites = Promise.resolve();
 const jobs = new Map();
 const refreshing = new Map();
+let firstPaint = false;
+let showOnFirstPaint = false;
 const activeNotifications = new Set();
 const pendingMailtoLinks = [];
 const operations = new Set([
@@ -214,6 +216,16 @@ async function credential(account) {
 }
 
 let outboxRunning = false;
+let outboxRecovery;
+
+function recoverOutbox() {
+  outboxRecovery ??= run({ command: "outbox_recover" }).catch((error) => {
+    outboxRecovery = undefined;
+    throw error;
+  });
+  return outboxRecovery;
+}
+
 function outboxChanged() {
   if (window && !window.isDestroyed())
     window.webContents.send("outbox-changed");
@@ -223,6 +235,7 @@ async function flushOutbox() {
   if (outboxRunning || quitting) return;
   outboxRunning = true;
   try {
+    await recoverOutbox();
     const due = await run({ command: "outbox_due" });
     for (const item of due) {
       if (quitting) break;
@@ -278,6 +291,10 @@ async function flushOutbox() {
 }
 
 function reveal() {
+  if (!firstPaint) {
+    showOnFirstPaint = true;
+    return;
+  }
   if (window.isMinimized()) window.restore();
   if (!window.isVisible() && !window.isMaximized() && !window.isFullScreen()) {
     const current = window.getNormalBounds();
@@ -306,11 +323,13 @@ function action(label, value, accelerator) {
 
 function createWindow(startInTray, savedState) {
   titleBarMode = hideTitleBar ? "custom" : "native";
+  showOnFirstPaint = !startInTray;
+  firstPaint = false;
   window = new BrowserWindow({
     ...windowBounds(screen, savedState?.bounds),
     icon,
     title: "Hajjaj Mail",
-    show: !startInTray,
+    show: false,
     backgroundColor: "#211d3a",
     frame: !hideTitleBar,
     webPreferences: {
@@ -320,6 +339,18 @@ function createWindow(startInTray, savedState) {
       nodeIntegration: false,
       backgroundThrottling: false,
     },
+  });
+  window.once("ready-to-show", () => {
+    firstPaint = true;
+    if (showOnFirstPaint && !quitting) reveal();
+  });
+  window.webContents.on("render-process-gone", (_, details) => {
+    if (quitting) return;
+    console.error("Hajjaj Mail interface stopped:", details.reason);
+    dialog.showErrorBox(
+      "Hajjaj Mail could not display the interface",
+      "The interface stopped unexpectedly. Quit Hajjaj Mail and open it again.",
+    );
   });
   if (titleBarMode === "custom") {
     const update = () =>
@@ -373,11 +404,12 @@ function createWindow(startInTray, savedState) {
     child.webContents.on("will-navigate", (event) => event.preventDefault());
   });
   window.webContents.on("will-navigate", (event) => event.preventDefault());
-  window.loadFile(path.join(__dirname, "../dist/index.html"));
-  if (savedState?.maximized) {
-    if (startInTray) window.once("show", () => window.maximize());
-    else window.maximize();
-  }
+  void window.loadFile(path.join(__dirname, "../dist/index.html")).catch((error) => {
+    if (quitting) return;
+    dialog.showErrorBox("Hajjaj Mail could not load the interface", error.message);
+    app.quit();
+  });
+  if (savedState?.maximized) window.once("show", () => window.maximize());
   window.on("close", (event) => {
     saveWindowState(windowStateFile(), window);
     if (!quitting && tray) {
@@ -412,7 +444,7 @@ function createWindow(startInTray, savedState) {
     console.warn("Tray unavailable:", error.message);
   }
   Menu.setApplicationMenu(null);
-  if (startInTray && !tray) window.show();
+  if (startInTray && !tray) reveal();
 }
 
 function installHandlers() {
@@ -644,13 +676,17 @@ function installHandlers() {
     });
     return perform[operation](token);
   });
-  handle("outbox-list", () => run({ command: "outbox_list" }));
+  handle("outbox-list", async () => {
+    await recoverOutbox();
+    return run({ command: "outbox_list" });
+  });
   async function queueEntries(accountId, entries) {
     const account = accounts.find((item) => item.id === accountId);
     if (!account) throw new Error("Choose an available sending account.");
     if (JSON.stringify(entries).length > 23 * 1024 * 1024)
       throw new Error("This message exceeds the outbox size limit.");
     const { secret, ...config } = account;
+    await recoverOutbox();
     await run({ command: "outbox_batch", entries, account: config });
     outboxChanged();
     void flushOutbox();
@@ -662,6 +698,7 @@ function installHandlers() {
   handle("outbox-action", async (action, id, confirmed) => {
     if (!["retry", "cancel"].includes(action))
       throw new Error("Unknown outbox action.");
+    await recoverOutbox();
     await run({ command: "outbox_" + action, id, confirmed });
     outboxChanged();
     if (action === "retry") void flushOutbox();
@@ -790,7 +827,6 @@ else {
         : readBroker(resources);
       if (url) gmailBroker = createBroker(url);
       else oauthRegistrations = readRegistration(resources);
-      await run({ command: "outbox_recover" });
       installHandlers();
       const savedWindow = await readWindowState(windowStateFile());
       hideTitleBar = await fs.readFile(titleBarFile(), "utf8").then(

@@ -6,8 +6,29 @@
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" type="image/png" href="/assets/app.png" />
     <title>Hajjaj Mail</title>
+    <style>
+      #app-startup {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        gap: 10px;
+        text-align: center;
+        font: 15px system-ui, sans-serif;
+        background: #f8f7fb;
+        color: #25213e;
+      }
+      #app-startup strong { font-size: 21px; }
+      @media (prefers-color-scheme: dark) {
+        #app-startup { background: #211d3a; color: #f6f3ff; }
+      }
+    </style>
   </head>
   <body>
+    <div id="app-startup" role="status">
+      <strong>Hajjaj Mail</strong>
+      <span>Opening your workspace…</span>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
