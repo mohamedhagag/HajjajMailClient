@@ -138,6 +138,15 @@ async function build(target) {
   if (target === "dmg" && process.platform !== "darwin") {
     throw new Error("Build the disk image on macOS.");
   }
+  const macArch = actionsBuild && process.env.HAJJAJ_MAC_ARCH
+    ? process.env.HAJJAJ_MAC_ARCH
+    : process.arch;
+  if (target === "dmg" && !["arm64", "x64"].includes(macArch)) {
+    throw new Error("Choose an Apple Silicon or Intel macOS build.");
+  }
+  const rustTarget = target === "dmg" && macArch !== process.arch
+    ? `${macArch === "arm64" ? "aarch64" : "x86_64"}-apple-darwin`
+    : undefined;
   const releaseLock = await lockfile.lock(project, {
     lockfilePath: path.join(project, ".build.lock"),
     stale: 30000,
@@ -156,7 +165,17 @@ async function build(target) {
       const args = ["build", "--manifest-path", cargoManifest];
       if (packaging) args.push("--release");
       if (actionsBuild) args.push("--locked");
+      if (rustTarget) args.push("--target", rustTarget);
       await run("cargo", ...args);
+      if (rustTarget) {
+        const engineDirectory = path.join(project, "core", "target");
+        const resources = path.join(engineDirectory, "release");
+        await fs.mkdir(resources, { recursive: true });
+        await fs.copyFile(
+          path.join(engineDirectory, rustTarget, "release", "hajjaj-core"),
+          path.join(resources, "hajjaj-core"),
+        );
+      }
     }
     if (target === "appimage") {
       await node(path.join(__dirname, "package-appimage.cjs"));
@@ -166,7 +185,7 @@ async function build(target) {
       const signing = actionsBuild
         ? ["-c.mac.identity=-", "-c.mac.hardenedRuntime=false", "-c.mac.notarize=false"]
         : [];
-      await runCli("electron-builder", "electron-builder", "--mac", "dmg", "--publish", "never", ...signing);
+      await runCli("electron-builder", "electron-builder", "--mac", "dmg", `--${macArch}`, "--publish", "never", ...signing);
     } else if (packaging) {
       await runCli("electron-builder", "electron-builder", "--dir");
     }
