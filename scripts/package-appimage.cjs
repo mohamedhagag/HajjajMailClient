@@ -61,7 +61,7 @@ async function packageAppImage() {
     ]);
     execFileSync(
       path.join(project, "node_modules", ".bin", "electron-builder"),
-      ["--linux", "AppImage"],
+      ["--linux", "AppImage", "--publish", "never"],
       {
         cwd: project,
         env: { ...process.env, APPIMAGE_TOOLS_PATH: tools },

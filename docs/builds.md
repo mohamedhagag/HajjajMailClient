@@ -6,6 +6,7 @@ See the [download table](../README.md#run) for the Linux x86-64 AppImage, Window
 | --- | --- | --- |
 | Linux x86-64 or ARM64 | AppImage | `npm run package:appimage` |
 | Windows | NSIS installer | `npm run package:release` |
+| macOS | Disk image | `npm run package:dmg` |
 | macOS | Unpacked application bundle | `npm run package:release` |
 | Linux, Windows, or macOS | Unpacked build for development | `npm run package` |
 
@@ -35,6 +36,14 @@ npm run package:release
 Choose the disk image for your Mac's processor. The published disk images are ad-hoc signed and have not been notarized by Apple.
 
 Build on a Mac with the Xcode command-line tools installed. `npm run package:release` produces an unpacked `.app` bundle. Sign and notarize it for distribution. [Electron signing guide](https://www.electronjs.org/docs/latest/tutorial/code-signing)
+
+## GitHub Actions
+
+The **Desktop builds** workflow runs when code is pushed to `main`. You can also run it from the **Actions** tab. It builds the Linux AppImage, Windows installer, and both macOS disk images on native runners. Preview downloads are available in the run's **Artifacts** section for seven days. Extract the downloaded artifact and make the AppImage executable before launching it.
+
+For a public release, commit matching versions in the npm and Rust manifests and their lockfiles. Then push a matching version tag such as `v0.5.45`. The workflow builds that exact version, uploads the four packages to a draft, and publishes after it checks the uploaded sizes and SHA-256 digests. It also verifies that both desktop updater assets match the rules used by Hajjaj Mail.
+
+CI previews have unique versions that include the run number and attempt. Production installers get their version from the tag. The workflow uses the HTTPS Gmail broker address and keeps OAuth registration credentials on the server. macOS CI packages use ad-hoc signing.
 
 ## Automatic updates
 

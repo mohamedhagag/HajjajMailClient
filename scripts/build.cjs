@@ -8,6 +8,7 @@ const packageManifest = "package.json";
 const npmLock = "package-lock.json";
 const rustFiles = ["core/Cargo.toml", "core/Cargo.lock"];
 const cargoManifest = "core/Cargo.toml";
+const actionsBuild = process.env.GITHUB_ACTIONS === "true";
 
 function run(program, ...args) {
   return new Promise((resolve, reject) => {
@@ -61,7 +62,28 @@ async function bumpVersion() {
   if (!lock.packages?.[""])
     throw new Error("Cannot find the root package in package-lock.json.");
 
-  const version = `${current[1]}.${BigInt(current[2]) + 1n}`;
+  if (actionsBuild && process.env.GITHUB_REF_TYPE === "tag") {
+    if (
+      process.env.GITHUB_REF_NAME !== `v${manifest.version}` ||
+      lock.version !== manifest.version ||
+      lock.packages[""].version !== manifest.version ||
+      setRustVersion(cargoSource, manifest.version, rustFiles[0]) !== cargoSource ||
+      setRustVersion(cargoLockSource, manifest.version, rustFiles[1]) !== cargoLockSource
+    ) {
+      throw new Error("Set matching app and mail engine versions before pushing the release tag.");
+    }
+    console.log(`Hajjaj Mail release version ${manifest.version}`);
+    return;
+  }
+
+  let version = `${current[1]}.${BigInt(current[2]) + 1n}`;
+  if (actionsBuild) {
+    const { GITHUB_RUN_NUMBER: run, GITHUB_RUN_ATTEMPT: attempt } = process.env;
+    if (![run, attempt].every((value) => /^[1-9]\d*$/.test(value || ""))) {
+      throw new Error("The GitHub Actions run number and attempt are required for a preview build.");
+    }
+    version += `-ci.${run}.${attempt}`;
+  }
   manifest.version = lock.version = lock.packages[""].version = version;
   const json = (value) => JSON.stringify(value, null, 2) + "\n";
   const updated = [
@@ -109,9 +131,12 @@ async function bumpVersion() {
 }
 
 async function build(target) {
-  const packaging = ["directory", "release", "appimage"].includes(target);
+  const packaging = ["directory", "release", "appimage", "dmg"].includes(target);
   if (!packaging && !["web", "core", "start"].includes(target)) {
     throw new Error("Choose a build target from package.json.");
+  }
+  if (target === "dmg" && process.platform !== "darwin") {
+    throw new Error("Build the disk image on macOS.");
   }
   const releaseLock = await lockfile.lock(project, {
     lockfilePath: path.join(project, ".build.lock"),
@@ -119,7 +144,7 @@ async function build(target) {
     retries: { retries: 100, minTimeout: 500, maxTimeout: 3000 },
   });
   try {
-    if (["release", "appimage"].includes(target)) {
+    if (["release", "appimage", "dmg"].includes(target)) {
       await node(path.join(__dirname, "package-oauth.cjs"));
     }
     await bumpVersion();
@@ -130,12 +155,18 @@ async function build(target) {
     if (target !== "web") {
       const args = ["build", "--manifest-path", cargoManifest];
       if (packaging) args.push("--release");
+      if (actionsBuild) args.push("--locked");
       await run("cargo", ...args);
     }
     if (target === "appimage") {
       await node(path.join(__dirname, "package-appimage.cjs"));
     } else if (target === "release" && process.platform === "win32") {
-      await runCli("electron-builder", "electron-builder", "--win", "nsis");
+      await runCli("electron-builder", "electron-builder", "--win", "nsis", "--publish", "never");
+    } else if (target === "dmg") {
+      const signing = actionsBuild
+        ? ["-c.mac.identity=-", "-c.mac.hardenedRuntime=false", "-c.mac.notarize=false"]
+        : [];
+      await runCli("electron-builder", "electron-builder", "--mac", "dmg", "--publish", "never", ...signing);
     } else if (packaging) {
       await runCli("electron-builder", "electron-builder", "--dir");
     }

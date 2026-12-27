@@ -14,7 +14,8 @@
     "package": "node scripts/build.cjs directory",
     "preview": "vite preview --host 127.0.0.1",
     "package:release": "node scripts/build.cjs release",
-    "package:appimage": "node scripts/build.cjs appimage"
+    "package:appimage": "node scripts/build.cjs appimage",
+    "package:dmg": "node scripts/build.cjs dmg"
   },
   "build": {
     "appId": "app.hajjaj.mail",
@@ -49,6 +50,9 @@
     },
     "mac": {
       "icon": "assets/app.png"
+    },
+    "dmg": {
+      "artifactName": "Hajjaj-Mail-${version}-macOS-${arch}.dmg"
     },
     "win": {
       "icon": "assets/app.png"

@@ -8,7 +8,7 @@ image=localhost/hajjaj-type2-runtime-builder
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
-if command -v podman >/dev/null; then
+if [[ "${GITHUB_ACTIONS:-}" != true ]] && command -v podman >/dev/null; then
   container=podman
   user_options=(--userns=keep-id)
 else
