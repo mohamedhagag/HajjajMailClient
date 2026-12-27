@@ -1,6 +1,6 @@
 {
   "name": "hajjaj-mail",
-  "version": "0.5.39",
+  "version": "0.5.40",
   "description": "A desktop workspace for mail, calendar, contacts and tasks",
   "author": "Hajjaj Mail",
   "main": "desktop/main.cjs",
@@ -14,7 +14,6 @@
     "package": "node scripts/build.cjs directory",
     "preview": "vite preview --host 127.0.0.1",
     "package:release": "node scripts/build.cjs release",
-    "package:portable": "node scripts/build.cjs portable",
     "package:appimage": "node scripts/build.cjs appimage"
   },
   "build": {
@@ -57,11 +56,6 @@
     "nsis": {
       "artifactName": "Hajjaj-Mail-${version}-${arch}-Setup.${ext}",
       "include": "scripts/windows-mailto.nsh"
-    },
-    "portable": {
-      "artifactName": "Hajjaj-Mail-${version}-${arch}-Portable.${ext}",
-      "unpackDirName": true,
-      "useZip": true
     },
     "directories": {
       "output": "release"

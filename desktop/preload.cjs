@@ -1,5 +1,9 @@
 const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("desktop", {
+  appInfo: () => ipcRenderer.invoke("app-info"),
+  updateStatus: () => ipcRenderer.invoke("update-status"),
+  checkForUpdates: () => ipcRenderer.invoke("update-check"),
+  installUpdate: () => ipcRenderer.invoke("update-install"),
   openMailLink: (url) => ipcRenderer.invoke("open-mail-link", url),
   takeMailtoLinks: () => ipcRenderer.invoke("take-mailto-links"),
   copyMessageText: (text) => ipcRenderer.invoke("copy-message-text", text),
@@ -7,8 +11,8 @@ contextBridge.exposeInMainWorld("desktop", {
     ipcRenderer.invoke("google-organizer", service, operation, account, data),
   oauthAvailability: () => ipcRenderer.invoke("oauth-availability"),
   oauthAccount: (details) => ipcRenderer.invoke("account-oauth", details),
-  renameGmailAccount: (id, name) =>
-    ipcRenderer.invoke("account-rename-gmail", id, name),
+  saveOAuthAccountSettings: (id, name, signature) =>
+    ipcRenderer.invoke("account-oauth-settings", id, name, signature),
   outbox: () => ipcRenderer.invoke("outbox-list"),
   queue: (id, account, draft) =>
     ipcRenderer.invoke("outbox-queue", id, account, draft),

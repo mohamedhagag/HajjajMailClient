@@ -1,11 +1,10 @@
 # Desktop builds
 
-See the [download table](../README.md#run) for the Linux x86-64 AppImage, Windows x64 Setup EXE, and Windows x64 portable EXE. Build from source for other formats.
+See the [download table](../README.md#run) for the Linux x86-64 AppImage and Windows x64 Setup EXE. Build from source for other formats.
 
 | Platform | Format | Build command |
 | --- | --- | --- |
 | Linux x86-64 or ARM64 | AppImage | `npm run package:appimage` |
-| Windows | Portable executable | `npm run package:portable` |
 | Windows | NSIS installer | `npm run package:release` |
 | macOS | Unpacked application bundle | `npm run package:release` |
 | Linux, Windows, or macOS | Unpacked build for development | `npm run package` |
@@ -20,19 +19,21 @@ For a source build, install the OpenSSL development headers and `pkg-config`. Th
 
 ## Windows
 
-The portable executable runs directly. Hajjaj Mail stores its profile in the Windows user profile so accounts, drafts, and preferences persist between launches. Use the NSIS installer build for **Start on login** and system `mailto:` registration. After installing it, choose Hajjaj Mail under **Settings → Apps → Default apps** to handle email links. [Electron Builder portable target](https://www.electron.build/docs/nsis/#portable)
+Hajjaj Mail stores its profile in the Windows user profile so accounts, drafts, and preferences persist between launches. Use the NSIS installer build for **Start on login** and system `mailto:` registration. After installing it, choose Hajjaj Mail under **Settings → Apps → Default apps** to handle email links.
 
 For faster everyday startup, use the self-extracting Setup EXE. It installs the application, adds Desktop and Start menu shortcuts, and opens Hajjaj Mail after setup. Subsequent starts use those installed files.
-
-The portable EXE uses the launcher’s built-in decompression and creates a separate temporary directory on each launch. With the pinned Electron Builder version, `portable.unpackDirName: true` selects a per-launch directory. A fixed extraction path lets one launch remove files used by another.
 
 Set the hosted sign-in address in PowerShell before packaging.
 
 ```powershell
 $env:HAJJAJ_GMAIL_BROKER_URL = "https://your-oauth-host.example/"
-npm run package:portable
+npm run package:release
 ```
 
 ## macOS
 
 Build on a Mac with the Xcode command-line tools installed. `npm run package:release` produces an unpacked `.app` bundle. Sign and notarize it for distribution. [Electron signing guide](https://www.electronjs.org/docs/latest/tutorial/code-signing)
+
+## Automatic updates
+
+Attach the versioned Setup EXE and AppImage to a public GitHub release tagged `vX.Y.Z`. Hajjaj Mail checks stable releases in `mohamedhagag/HajjajMailClient` for the exact asset name for its platform and architecture. GitHub’s release asset SHA-256 digest is required and checked before applying the download. The AppImage updates at its current path, which must be writable by the user. Windows opens the downloaded Setup EXE after the desktop app exits.

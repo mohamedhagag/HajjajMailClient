@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Network,
   Image,
+  Info,
   Mail,
   Monitor,
   Moon,
@@ -15,6 +16,7 @@ import {
   Sun,
   UsersRound,
 } from "lucide-react";
+import { version } from "../package.json";
 import { ColorPicker } from "./color-picker";
 import { FontSizeSelect } from "./composer-font-size";
 import { Avatar, Modal, type Theme } from "./components";
@@ -36,6 +38,7 @@ import {
   type Collection,
   type StartupStatus,
   type TitleBarStatus,
+  type UpdateStatus,
 } from "./data";
 
 const sections = [
@@ -45,6 +48,7 @@ const sections = [
   { id: "notifications", label: "Notifications", icon: Bell },
   { id: "startup", label: "Startup", icon: Power },
   { id: "images", label: "Email images", icon: Image },
+  { id: "about", label: "About", icon: Info },
 ] as const;
 type Section = (typeof sections)[number]["id"];
 
@@ -355,6 +359,7 @@ export function SettingsDialog(props: SettingsProps) {
             </section>
           )}
           {section === "startup" && <StartupSettings />}
+          {section === "about" && <AboutSettings feedback={props.feedback} />}
           {section === "images" && (
             <section>
               <h3>Email images</h3>
@@ -397,6 +402,93 @@ export function SettingsDialog(props: SettingsProps) {
         </div>
       </div>
     </Modal>
+  );
+}
+
+function AboutSettings({ feedback }: Pick<SettingsProps, "feedback">) {
+  const [build, setBuild] = useState<
+    Awaited<ReturnType<NonNullable<typeof desktop>["appInfo"]>>
+  >();
+  const [update, setUpdate] = useState<UpdateStatus>();
+  useEffect(() => {
+    void desktop?.appInfo().then(setBuild).catch(() => {});
+    const refresh = () => void desktop?.updateStatus?.().then(setUpdate).catch(() => {});
+    refresh();
+    const timer = window.setInterval(refresh, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const updateMessage = update?.error || {
+    idle: "",
+    unavailable: "Updates are available in the Windows installer and Linux AppImage builds.",
+    checking: "Checking GitHub Releases…",
+    current: "This build is up to date.",
+    downloading: `Downloading ${update?.version ?? ""}…`,
+    ready: `Version ${update?.version ?? ""} is ready to install.`,
+    installing: "Applying the update…",
+    error: "Could not check for updates.",
+  }[update?.phase ?? "idle"];
+  const platform = build && (
+    { darwin: "macOS", linux: "Linux", win32: "Windows" }[build.platform] ||
+    build.platform
+  );
+  const repository = "https://github.com/mohamedhagag/HajjajMailClient";
+  return (
+    <section>
+      <h3>About Hajjaj Mail</h3>
+      <p className="settings-description">Mail, calendar, contacts, and tasks in one desktop app.</p>
+      <dl className="setting-row about-build">
+        <dt>Version</dt>
+        <dd>{build?.version ?? version}</dd>
+        {build && (
+          <>
+            <dt>Platform</dt>
+            <dd>{platform} · {build.arch}</dd>
+          </>
+        )}
+      </dl>
+      {update && (
+        <div className="about-links">
+          {update.phase === "ready" ? (
+            <button className="primary" type="button" onClick={() => {
+              void desktop?.installUpdate().catch((reason) => feedback(describeError(reason)));
+            }}>
+              Restart and update
+            </button>
+          ) : update.phase !== "unavailable" && (
+            <button className="quiet" type="button"
+              disabled={["checking", "downloading", "installing"].includes(update.phase)}
+              onClick={() => {
+                setUpdate({ phase: "checking" });
+                void desktop?.checkForUpdates().then(setUpdate).catch((reason) =>
+                  setUpdate({ phase: "error", error: describeError(reason) }),
+                );
+              }}
+            >
+              Check for updates
+            </button>
+          )}
+          {updateMessage && <span className="settings-description" role="status">{updateMessage}</span>}
+        </div>
+      )}
+      <div className="about-links">
+        {([["Project on GitHub", repository], ["Releases", repository + "/releases"]] as const).map(([label, url]) => (
+          <a
+            key={url}
+            className="quiet"
+            href={url}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(event) => {
+              if (!desktop) return;
+              event.preventDefault();
+              void desktop.openMailLink(url).catch((reason) => feedback(describeError(reason)));
+            }}
+          >
+            {label}
+          </a>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -617,13 +709,14 @@ function Accounts({
     }
     try {
       const saved =
-        editing.provider === "gmail" && editing.id && !reconnect
-          ? await desktop.renameGmailAccount(editing.id, name)
+        editing.provider && editing.id && !reconnect
+          ? await desktop.saveOAuthAccountSettings(editing.id, name, editing.signature ?? "")
           : editing.provider
             ? await desktop.oauthAccount({
                 provider: editing.provider,
                 email,
                 name,
+                signature: editing.signature,
                 business: editing.business ?? false,
                 id: editing.id || undefined,
               })
@@ -823,6 +916,20 @@ function Accounts({
                     </>
                   )}
                 </div>
+                <div className="account-signature">
+                  <label htmlFor="account-signature">Signature</label>
+                  <textarea
+                    id="account-signature"
+                    aria-describedby="account-signature-hint"
+                    rows={3}
+                    maxLength={4096}
+                    value={editing.signature ?? ""}
+                    onChange={(event) =>
+                      setEditing({ ...editing, signature: event.target.value })
+                    }
+                  />
+                  <span id="account-signature-hint" className="settings-description">Added to messages sent from this account.</span>
+                </div>
                 {existing && (
                   <div className="account-color-setting">
                     <span>Account color</span>
@@ -1007,9 +1114,7 @@ function Accounts({
                     ? "Looking for calendars and contacts…"
                     : busy
                       ? "Please wait…"
-                      : gmail && existing
-                        ? "Save name"
-                        : editing.provider
+                      : editing.provider && !existing
                           ? "Continue in browser"
                           : "Save account"}
                 </button>

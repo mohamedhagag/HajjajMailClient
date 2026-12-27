@@ -36,7 +36,7 @@ export function FontSizeSelect({
   );
 }
 
-export function composedHtml(draft: Draft) {
+export function composedHtml(draft: Draft, signature = "") {
   const size = composerFontSize(draft.fontSize);
   const content = document.createElement("template");
   if (draft.html) {
@@ -58,7 +58,7 @@ export function composedHtml(draft: Draft) {
       }
       if (element.style.length === 0) element.removeAttribute("style");
     }
-  } else {
+  } else if (draft.body || !signature) {
     for (const line of draft.body.split(/\r?\n/)) {
       const paragraph = document.createElement("p");
       paragraph.dir = "auto";
@@ -66,6 +66,18 @@ export function composedHtml(draft: Draft) {
       else paragraph.append(document.createElement("br"));
       content.content.append(paragraph);
     }
+  }
+  if (signature) {
+    const block = document.createElement("div");
+    if (draft.html || draft.body) block.style.marginTop = "1em";
+    for (const line of signature.split("\n")) {
+      const row = document.createElement("div");
+      row.dir = "auto";
+      if (line) row.textContent = line;
+      else row.append(document.createElement("br"));
+      block.append(row);
+    }
+    content.content.append(block);
   }
   return `<div style="font-size: ${size}px;">${content.innerHTML}</div>`;
 }

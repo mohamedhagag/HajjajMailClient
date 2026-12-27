@@ -44,11 +44,13 @@ import {
   dayKey,
   describeError,
   desktop,
+  draftSignature,
   type Account,
   type Collection,
   type Draft,
   type Item,
 } from "./data";
+import { composerFontSize } from "./composer-font-size";
 import { calendarOccurrences } from "./organizer";
 const RichComposer = lazy(() =>
   import("./rich-composer").then((module) => ({
@@ -264,6 +266,7 @@ export function Composer({
   const files = useRef<HTMLInputElement>(null);
   const [error, setError] = useState("");
   const [expanded, setExpanded] = useState(Boolean(draft.cc || draft.bcc));
+  const signature = draftSignature(draft, accounts);
   async function addFiles(list: FileList | null) {
     if (!list) return;
     let size = draft.files.reduce(
@@ -390,6 +393,17 @@ export function Composer({
           onFontSizeChange={(fontSize) => setDraft({ ...draft, fontSize })}
         />
       </Suspense>
+      {signature && (
+        <div
+          className="composer-signature"
+          role="group"
+          aria-label="Account signature"
+          dir="auto"
+          style={{ fontSize: composerFontSize(draft.fontSize) }}
+        >
+          {signature}
+        </div>
+      )}
       {draft.files.length > 0 && (
         <div className="file-list">
           {draft.files.map((file, index) => (

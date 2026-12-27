@@ -109,12 +109,9 @@ async function bumpVersion() {
 }
 
 async function build(target) {
-  const packaging = ["directory", "release", "appimage", "portable"].includes(target);
+  const packaging = ["directory", "release", "appimage"].includes(target);
   if (!packaging && !["web", "core", "start"].includes(target)) {
     throw new Error("Choose a build target from package.json.");
-  }
-  if (target === "portable" && process.platform !== "win32") {
-    throw new Error("Run this command on Windows so it builds the Windows mail engine.");
   }
   const releaseLock = await lockfile.lock(project, {
     lockfilePath: path.join(project, ".build.lock"),
@@ -122,7 +119,7 @@ async function build(target) {
     retries: { retries: 100, minTimeout: 500, maxTimeout: 3000 },
   });
   try {
-    if (["release", "appimage", "portable"].includes(target)) {
+    if (["release", "appimage"].includes(target)) {
       await node(path.join(__dirname, "package-oauth.cjs"));
     }
     await bumpVersion();
@@ -137,8 +134,6 @@ async function build(target) {
     }
     if (target === "appimage") {
       await node(path.join(__dirname, "package-appimage.cjs"));
-    } else if (target === "portable") {
-      await runCli("electron-builder", "electron-builder", "--win", "portable");
     } else if (target === "release" && process.platform === "win32") {
       await runCli("electron-builder", "electron-builder", "--win", "nsis");
     } else if (packaging) {

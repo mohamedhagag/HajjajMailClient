@@ -23,6 +23,7 @@ const { readRegistration } = require("./oauth-registration.cjs");
 const { brokerUrl, createBroker, readBroker } = require("./gmail-broker.cjs");
 const { createStartup } = require("./startup.cjs");
 const { createInboxWatchers } = require("./imap-idle.cjs");
+const { createUpdater } = require("./updates.cjs");
 const {
   readWindowState,
   saveWindowState,
@@ -46,6 +47,28 @@ const refreshing = new Map();
 let firstPaint = false;
 let showOnFirstPaint = false;
 const activeNotifications = new Set();
+const updates = createUpdater({
+  app,
+  notify: (version) => {
+    if (!Notification.isSupported()) return;
+    const notification = new Notification({
+      title: `Hajjaj Mail ${version} is ready`,
+      body: "Open Settings → About to restart and apply the update.",
+      icon,
+    });
+    activeNotifications.add(notification);
+    notification.once("close", () => activeNotifications.delete(notification));
+    notification.once("click", () => {
+      activeNotifications.delete(notification);
+      if (window && !quitting) reveal();
+    });
+    notification.show();
+  },
+  restart: (execPath) => {
+    app.relaunch({ execPath, args: [] });
+    app.quit();
+  },
+});
 const pendingMailtoLinks = [];
 const operations = new Set([
   "folders",
@@ -454,6 +477,12 @@ function createWindow(startInTray, savedState) {
   if (startInTray && !tray) reveal();
 }
 
+function normalizeSignature(value = "") {
+  if (typeof value !== "string" || value.length > 4096)
+    throw new Error("Keep the signature to 4096 characters or fewer.");
+  return value.replace(/\r\n?/g, "\n").trim();
+}
+
 function installHandlers() {
   const handle = (name, callback) =>
     ipcMain.handle(name, (event, ...args) => {
@@ -465,6 +494,14 @@ function installHandlers() {
       }
       return callback(...args);
     });
+  handle("app-info", () => ({
+    version: app.getVersion(),
+    platform: process.platform,
+    arch: process.arch,
+  }));
+  handle("update-status", updates.status);
+  handle("update-check", updates.check);
+  handle("update-install", updates.install);
   handle("accounts", publicAccounts);
   handle("take-mailto-links", () => pendingMailtoLinks.splice(0));
   handle("copy-message-text", (value) => {
@@ -518,6 +555,7 @@ function installHandlers() {
     const legacy = davUrl(account.davUrl);
     const config = {
       ...account,
+      signature: normalizeSignature(account.signature ?? old?.signature),
       davUrl: "",
       calDavUrl: davUrl(account.calDavUrl ?? legacy),
       cardDavUrl: davUrl(account.cardDavUrl ?? legacy),
@@ -544,16 +582,18 @@ function installHandlers() {
       { ...config, secret },
     ]);
   });
-  handle("account-rename-gmail", (id, name) => {
+  handle("account-oauth-settings", (id, name, signature) => {
     if (typeof name !== "string") throw new Error("Enter an account name.");
+    const normalized = normalizeSignature(signature);
     return writeAccounts((items) => {
       const index = items.findIndex((item) => item.id === id);
       const account = items[index];
-      if (account?.provider !== "gmail")
-        throw new Error("That Gmail account is no longer connected.");
+      if (!account?.provider)
+        throw new Error("That account is no longer connected.");
       return items.with(index, {
         ...account,
         name: name.trim() || account.email,
+        signature: normalized,
       });
     });
   });
@@ -562,7 +602,7 @@ function installHandlers() {
     outlook: !!oauthRegistrations.outlook,
   }));
   let signingIn = false;
-  handle("account-oauth", async ({ provider, email, business, id, name }) => {
+  handle("account-oauth", async ({ provider, email, business, id, name, signature }) => {
     const defaults = oauth.providers[provider];
     if (
       !Object.hasOwn(oauth.providers, provider) ||
@@ -570,6 +610,7 @@ function installHandlers() {
     )
       throw new Error("Choose a provider and enter your mailbox address.");
     const previous = accounts.find((account) => account.id === id);
+    const normalized = normalizeSignature(signature ?? previous?.signature);
     if (
       id &&
       (previous?.provider !== provider ||
@@ -598,6 +639,7 @@ function installHandlers() {
       }
       const config = {
         id: previous?.id || require("node:crypto").randomUUID(),
+        signature: normalized,
         name:
           typeof name === "string"
             ? name.trim() || email
@@ -813,6 +855,7 @@ else {
   });
   app.on("before-quit", () => {
     quitting = true;
+    updates.discard();
     inboxWatchers.stop();
   });
   app.on("activate", () => {
@@ -850,6 +893,8 @@ else {
       );
       inboxWatchers.reconcile(accounts);
       setInterval(flushOutbox, 15000).unref();
+      setTimeout(() => void updates.check(), 10000).unref();
+      setInterval(() => void updates.check(), 4 * 60 * 60 * 1000).unref();
       void flushOutbox();
     })
     .catch((error) => {

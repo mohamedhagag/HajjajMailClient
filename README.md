@@ -10,11 +10,12 @@ Download Hajjaj Mail from [GitHub Releases](https://github.com/mohamedhagag/Hajj
 
 | Platform | Download | How to open |
 | --- | --- | --- |
-| Linux x86-64 | [v0.5.38 AppImage](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.38/Hajjaj-Mail-0.5.38-x86_64.AppImage) | Make it executable in your file manager, then open it. |
-| Windows x64 | [v0.5.39 Setup EXE](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.39/Hajjaj-Mail-0.5.39-x64-Setup.exe) | Run it once to install and launch Hajjaj Mail and create shortcuts. |
-| Windows x64 | [v0.5.39 Portable EXE](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.39/Hajjaj-Mail-0.5.39-x64-Portable.exe) | Open the executable directly. |
+| Linux x86-64 | [v0.5.40 AppImage](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.40/Hajjaj-Mail-0.5.40-x86_64.AppImage) | Make it executable in your file manager, then open it. |
+| Windows x64 | [v0.5.40 Setup EXE](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.40/Hajjaj-Mail-0.5.40-x64-Setup.exe) | Run it once to install and launch Hajjaj Mail and create shortcuts. |
 
 These downloads use hosted Gmail sign-in. You don’t need to create or enter an OAuth client ID. The [build guide](docs/builds.md) covers packaging for Windows, Linux, and macOS.
+
+In builds with automatic updates, Hajjaj Mail checks GitHub Releases in the background and downloads matching updates. Open **Settings → About** to see the build version, check manually, or restart when an update is ready.
 
 Use Node.js 22.12+ and a stable Rust toolchain. You may need the OpenSSL development package and `pkg-config` on Linux.
 
@@ -34,6 +35,8 @@ Each build command increments the patch version once and keeps the npm and Rust 
 ## Connect an account
 
 Open **Settings → Accounts → Add account** and choose your provider.
+
+To set a signature, open an account under **Settings → Accounts**, enter its signature, and save. The composer shows the signature for the selected **From** address and includes it in outgoing messages.
 
 ![Hajjaj Mail setup options for Gmail, Yahoo Mail, Zoho Mail, and other mail servers](docs/screenshots/accounts.png)
 

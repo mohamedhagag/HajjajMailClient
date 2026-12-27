@@ -67,6 +67,7 @@ import {
   type DesktopAction,
   Draft,
   draftBlank,
+  draftSignature,
   Folder,
   Item,
   Mail as Message,
@@ -1707,7 +1708,9 @@ function App() {
       return;
     }
     const sender = draft.accountId || accounts[0]?.id;
-    const html = composedHtml(draft);
+    const signature = draftSignature(draft, accounts);
+    const html = composedHtml(draft, signature);
+    const body = [draft.body, signature].filter(Boolean).join("\n\n");
     if (!sender || !desktop) {
       if (!showDemo) {
         setSendError("Connect an account to send mail.");
@@ -1734,7 +1737,7 @@ function App() {
     } else {
       setBusy(true);
       try {
-        await desktop.queue(draftId, sender, { ...draft, html });
+        await desktop.queue(draftId, sender, { ...draft, html, body });
         feedback("Message queued in Outbox");
       } catch (reason) {
         setSendError(describeError(reason));
