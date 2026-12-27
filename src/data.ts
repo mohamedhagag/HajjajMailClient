@@ -35,6 +35,7 @@ export function davEndpoint(account: Account, kind: DavKind) {
 }
 export const hasDav = (account: Account) =>
   davKinds.some((kind) => davEndpoint(account, kind));
+export type UnsubscribeOptions = { links: string[]; oneClick: string | null };
 export type Mail = {
   id: string;
   uid?: number;
@@ -59,6 +60,7 @@ export type Mail = {
   replyTo?: string[];
   messageId?: string;
   references?: string[];
+  unsubscribe?: UnsubscribeOptions | null;
 };
 export type FileData = { name: string; type: string; data: string };
 export type Draft = {
@@ -70,6 +72,7 @@ export type Draft = {
   files: FileData[];
   accountId?: string;
   fontSize?: number;
+  omitSignature?: boolean;
   html?: string;
   inlineImages?: { cid: string; type: string; data: string }[];
   calendar?: { method: "REQUEST" | "REPLY" | "CANCEL"; data: string };

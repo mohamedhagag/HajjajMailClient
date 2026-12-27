@@ -30,6 +30,7 @@ import {
   Forward,
   Inbox,
   Mail,
+  MailMinus,
   MailOpen,
   Layers,
   Minus,
@@ -112,6 +113,7 @@ import { ComposerWindow } from "./composer-window";
 import { composedHtml, composerFontSize } from "./composer-font-size";
 import { draftSignature, embedSignatureImages } from "./signature";
 import { Outbox } from "./outbox";
+import { UnsubscribeDialog } from "./unsubscribe-dialog";
 import { draftFromMailto, MailBody, type MessageContentMenu } from "./mail-body";
 import { MessageListDivider } from "./message-list-divider";
 import {
@@ -313,6 +315,7 @@ function App() {
     "settings" | "add-account" | "help" | null
   >(null);
   const [responding, setResponding] = useState(false);
+  const [unsubscribeMessage, setUnsubscribeMessage] = useState<Message | null>(null);
   const [editItem, setEditItem] = useState<Item | null>(null);
   const [localItems, setLocalItems] = useState(() =>
     stored<Item[]>("items", sampleItems),
@@ -1302,7 +1305,7 @@ function App() {
         mutateMessage(item, (m) => ({ ...m, inlineImages }));
       } else {
         const full = await desktop.core<
-          Pick<Message, "body" | "html" | "files" | "calendar" | "truncated" | "inlineImages">
+          Pick<Message, "body" | "html" | "files" | "calendar" | "truncated" | "inlineImages" | "unsubscribe">
         >("attachment", item.accountId, location);
         mutateMessage(item, (m) => ({ ...m, ...full, truncated: false }));
       }
@@ -1321,6 +1324,19 @@ function App() {
       pendingBodies.current.delete(item.id);
     }
   }
+  const loadUnsubscribeHeaders = useEffectEvent((item: Message) => {
+    if (!desktop || !item.accountId) return;
+    void desktop.core<NonNullable<Message["unsubscribe"]> | null>(
+      "unsubscribe_headers", item.accountId, { folder: item.folder, uid: item.uid },
+    ).then(
+      (unsubscribe) => mutateMessage(item, (current) => ({ ...current, unsubscribe })),
+      () => {},
+    );
+  });
+  useEffect(() => {
+    if (view === "mail" && message?.uid && message.unsubscribe === undefined)
+      loadUnsubscribeHeaders(message);
+  }, [view, message?.id, message?.uid, message?.unsubscribe]);
   useEffect(() => {
     const item = message;
     if (view !== "mail" || !needsMessageContent || !item?.accountId) return;
@@ -1492,6 +1508,11 @@ function App() {
         icon: <ClipboardPlus size={16} />,
         run: () => addItem(undefined, item),
       },
+      ...(item.unsubscribe?.links.length ? [{
+        label: "Unsubscribe",
+        icon: <MailMinus size={16} />,
+        run: () => setUnsubscribeMessage(item),
+      }] : []),
       {
         label: "Archive",
         icon: <Archive size={16} />,
@@ -1831,7 +1852,7 @@ function App() {
         (["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName) ||
           event.target.isContentEditable);
       if (event.defaultPrevented || event.isComposing || event.altKey) return;
-      if (dialog || editItem || (draft && !composerWindow.current)) return;
+      if (dialog || editItem || unsubscribeMessage || (draft && !composerWindow.current)) return;
       if (modifier && pressed === "k") {
         event.preventDefault();
         search.current?.focus();
@@ -2584,6 +2605,15 @@ function App() {
                               )}
                             </dl>
                           )}
+                          {message.folder !== "Drafts" && Boolean(message.unsubscribe?.links.length) && (
+                            <button
+                              type="button"
+                              className="message-address unsubscribe-link"
+                              onClick={() => setUnsubscribeMessage(message)}
+                            >
+                              Unsubscribe
+                            </button>
+                          )}
                         </div>
                         <time>{messageTime(message.date)}</time>
                       </div>
@@ -2777,6 +2807,14 @@ function App() {
         <ContextMenu menu={contextMenu} close={closeContextMenu} />
       )}
       {dialog === "help" && <Help close={() => setDialog(null)} />}
+      {unsubscribeMessage && (
+        <UnsubscribeDialog
+          message={unsubscribeMessage}
+          close={() => setUnsubscribeMessage(null)}
+          compose={(draft) => openComposer(draft, true)}
+          feedback={feedback}
+        />
+      )}
       {(dialog === "settings" || dialog === "add-account") && (
         <SettingsDialog
           close={() => setDialog(null)}

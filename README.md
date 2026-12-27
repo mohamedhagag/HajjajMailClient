@@ -10,8 +10,8 @@ Download Hajjaj Mail from [GitHub Releases](https://github.com/mohamedhagag/Hajj
 
 | Platform | Download | How to open |
 | --- | --- | --- |
-| Linux x86-64 | [v0.5.42 AppImage](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.42/Hajjaj-Mail-0.5.42-x86_64.AppImage) | Make it executable in your file manager, then open it. |
-| Windows x64 | [v0.5.42 Setup EXE](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.42/Hajjaj-Mail-0.5.42-x64-Setup.exe) | Run it once to install and launch Hajjaj Mail and create shortcuts. |
+| Linux x86-64 | [v0.5.43 AppImage](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.43/Hajjaj-Mail-0.5.43-x86_64.AppImage) | Make it executable in your file manager, then open it. |
+| Windows x64 | [v0.5.43 Setup EXE](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.43/Hajjaj-Mail-0.5.43-x64-Setup.exe) | Run it once to install and launch Hajjaj Mail and create shortcuts. |
 
 These downloads use hosted Gmail sign-in. You don’t need to create or enter an OAuth client ID. The [build guide](docs/builds.md) covers packaging for Windows, Linux, and macOS.
 
@@ -37,6 +37,8 @@ Each build command increments the patch version once and keeps the npm and Rust 
 Open **Settings → Accounts → Add account** and choose your provider.
 
 To set a signature, open an account under **Settings → Accounts**. Format it in **Visual**, use **Insert logo** to embed an image from your computer, or switch to **HTML** to paste or edit markup. The composer shows the signature for the selected **From** address. Leave the plain-text field blank to generate a text version from the formatted signature.
+
+Mailing list messages with unsubscribe headers show **Unsubscribe** beside the sender details. Choose a browser page, review an unsubscribe email draft, or send a one-click request when the message supports it and its DKIM signature can be verified.
 
 ![Hajjaj Mail setup options for Gmail, Yahoo Mail, Zoho Mail, and other mail servers](docs/screenshots/accounts.png)
 

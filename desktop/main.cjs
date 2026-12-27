@@ -80,6 +80,8 @@ const operations = new Set([
   "move",
   "attachment",
   "message_source",
+  "unsubscribe_headers",
+  "unsubscribe",
   "dav_list",
   "dav_read",
   "dav_write",

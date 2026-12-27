@@ -253,6 +253,7 @@ pub fn sync(
                 "subject": message.subject().unwrap_or("(No subject)"),
                 "date": message.date().and_then(|date| chrono::DateTime::from_timestamp(date.to_timestamp(),0)).map(|date| date.to_rfc3339()).unwrap_or_default(),
                 "body": text, "html": html, "preview": preview, "files": files, "calendar": calendar_part(&message),
+                "unsubscribe": crate::unsubscribe::options(&message),
                 "inlineImages": (!truncated).then(|| inline_images(&message, html)).flatten(),
                 "bodyVersion": BODY_CACHE_VERSION,
                 "truncated": truncated,
@@ -290,7 +291,12 @@ pub fn message_action(
     input: &Value,
 ) -> Result<Value> {
     let mut connection = session(account, password)?;
-    if connection.select(folder)?.uid_validity != Some(validity) {
+    let mailbox = if matches!(command, "unsubscribe" | "unsubscribe_headers") {
+        connection.examine(folder)?
+    } else {
+        connection.select(folder)?
+    };
+    if mailbox.uid_validity != Some(validity) {
         bail!("The mailbox changed. Sync it before trying again.");
     }
     match command {
@@ -308,7 +314,19 @@ pub fn message_action(
                 connection.uid_expunge(uid.to_string())?;
             }
         }
-        "attachment" | "message_source" => {
+        "unsubscribe_headers" => {
+            let items = connection.uid_fetch(uid.to_string(), "(BODY.PEEK[HEADER])")?;
+            let header = items
+                .iter()
+                .next()
+                .and_then(|item| item.header())
+                .context("Message headers are unavailable")?;
+            let message = MessageParser::default().parse_headers(header);
+            return Ok(json!(
+                message.as_ref().and_then(crate::unsubscribe::options)
+            ));
+        }
+        "attachment" | "message_source" | "unsubscribe" => {
             let items =
                 connection.uid_fetch(uid.to_string(), "(RFC822.SIZE BODY.PEEK[]<0.26214401>)")?;
             let item = items.iter().next().context("Message is unavailable")?;
@@ -322,6 +340,10 @@ pub fn message_action(
             let message = MessageParser::default()
                 .parse(body)
                 .context("Message could not be decoded")?;
+            if command == "unsubscribe" {
+                crate::unsubscribe::perform(&message, body, required(input, "unsubscribeUrl")?)?;
+                return Ok(json!(true));
+            }
             if let Some(index) = input["index"].as_u64() {
                 let part = message
                     .attachments()
@@ -335,6 +357,7 @@ pub fn message_action(
             return Ok(json!({
                 "body": message.body_text(0).map(|text| text.into_owned()).unwrap_or_default(), "html": html, "calendar": calendar_part(&message),
                 "inlineImages": inline_images(&message, html),
+                "unsubscribe": crate::unsubscribe::options(&message),
                 "bodyVersion": BODY_CACHE_VERSION, "truncated": false,
                 "files": message.attachments().map(|part| part.attachment_name().unwrap_or("Attachment")).collect::<Vec<_>>()
             }));

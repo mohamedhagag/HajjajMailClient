@@ -1,6 +1,7 @@
 mod dav;
 mod mail;
 mod outbox;
+mod unsubscribe;
 
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, params};
@@ -119,7 +120,12 @@ fn run(input: &Value) -> Result<Value> {
             transaction.commit()?;
             cache(&db, id, folder)
         }
-        "flag" | "move" | "attachment" | "message_source" => {
+        "flag"
+        | "move"
+        | "attachment"
+        | "message_source"
+        | "unsubscribe_headers"
+        | "unsubscribe" => {
             let uid = input["uid"]
                 .as_u64()
                 .and_then(|n| u32::try_from(n).ok())
@@ -153,12 +159,19 @@ fn run(input: &Value) -> Result<Value> {
             }
             let result =
                 mail::message_action(command, account, password, folder, uid, validity, input)?;
-            if command == "attachment" && input["index"].is_null() {
+            if command == "unsubscribe_headers" {
+                db.execute(
+                    "UPDATE messages SET data=json_set(data, '$.unsubscribe', json(?4))
+                     WHERE account=?1 AND folder=?2 AND uid=?3 AND validity=?5",
+                    params![id, folder, uid, result.to_string(), validity],
+                )?;
+            } else if command == "attachment" && input["index"].is_null() {
                 db.execute(
                     "UPDATE messages SET data=json_set(data,
                       '$.body', ?4, '$.files', json(?5), '$.truncated', json('false'),
-                      '$.calendar', ?6, '$.html', ?7, '$.bodyVersion', ?8, '$.inlineImages', json(?9))
-                      WHERE account=?1 AND folder=?2 AND uid=?3 AND validity=?10",
+                      '$.calendar', ?6, '$.html', ?7, '$.bodyVersion', ?8, '$.inlineImages', json(?9),
+                      '$.unsubscribe', json(?10))
+                      WHERE account=?1 AND folder=?2 AND uid=?3 AND validity=?11",
                     params![
                         id,
                         folder,
@@ -169,6 +182,7 @@ fn run(input: &Value) -> Result<Value> {
                         result["html"].as_str(),
                         result["bodyVersion"].as_u64(),
                         result["inlineImages"].to_string(),
+                        result["unsubscribe"].to_string(),
                         validity
                     ],
                 )?;

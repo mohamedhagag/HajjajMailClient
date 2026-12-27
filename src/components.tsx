@@ -268,7 +268,7 @@ export function Composer({
   const [expanded, setExpanded] = useState(Boolean(draft.cc || draft.bcc));
   const signature = useMemo(
     () => draftSignature(draft, accounts),
-    [draft.accountId, accounts],
+    [draft.accountId, draft.omitSignature, accounts],
   );
   async function addFiles(list: FileList | null) {
     if (!list) return;

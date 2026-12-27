@@ -853,6 +853,27 @@ h1 {
 .message-address:focus-visible {
   text-decoration: underline;
 }
+.unsubscribe-link {
+  margin-block-start: 3px;
+}
+.unsubscribe-actions {
+  display: grid;
+  gap: 6px;
+}
+.unsubscribe-actions button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: start;
+}
+.unsubscribe-actions svg {
+  flex: none;
+}
+.unsubscribe-actions small {
+  display: block;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
 .collection-art {
   isolation: isolate;
   position: relative;

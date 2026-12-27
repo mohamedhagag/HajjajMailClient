@@ -91,7 +91,8 @@ export function prepareSignature(account?: Pick<Account, "signature" | "signatur
 }
 
 export const draftSignature = (draft: Draft, accounts: Account[]) =>
-  prepareSignature(accounts.find((account) => account.id === (draft.accountId || accounts[0]?.id)));
+  prepareSignature(draft.omitSignature ? undefined :
+    accounts.find((account) => account.id === (draft.accountId || accounts[0]?.id)));
 
 export function embedSignatureImages(html: string) {
   const images = new Map<string, NonNullable<Draft["inlineImages"]>[number]>();
