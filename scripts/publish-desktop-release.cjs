@@ -43,6 +43,7 @@ async function describeFile(name) {
 
 function verifyRelease(release, local) {
   assert(release && !release.prerelease, "Expected a stable release for " + tag);
+  assert.equal(release.tag_name, tag, "The release tag does not match the package version.");
   for (const name of files) {
     const asset = release.assets.find((entry) => entry.name === name);
     assert.equal(asset?.state, "uploaded", "Missing uploaded package: " + name);
@@ -53,11 +54,11 @@ function verifyRelease(release, local) {
       assert.equal(asset.digest, expected.digest, "Package checksum changed: " + name);
     }
   }
-  // Use the same acceptance rules as installed Windows and Linux builds.
-  const candidate = { ...release, draft: false };
+  // Draft asset URLs use a temporary GitHub identifier until publication.
+  if (release.draft) return;
   for (const platform of ["win32", "linux"]) {
     assert.equal(
-      selectUpdate([candidate], "0.0.0", platform, "x64")?.version,
+      selectUpdate([release], "0.0.0", platform, "x64")?.version,
       version,
       "The updater would skip the " + platform + " package.",
     );
@@ -82,8 +83,14 @@ async function main() {
       "--title", "Hajjaj Mail " + version,
       "--notes", "Windows and Linux can update from Settings → About. macOS disk images use ad-hoc signing and are available here for manual updates.");
   }
-  gh("release", "upload", tag, "--repo", repository, "--clobber",
-    ...[...local.values()].map(({ filename }) => filename));
+  const pending = [...local].filter(([name, expected]) => {
+    const asset = release?.assets.find((entry) => entry.name === name);
+    return asset?.state !== "uploaded" || asset.size !== expected.size || asset.digest !== expected.digest;
+  });
+  if (pending.length) {
+    gh("release", "upload", tag, "--repo", repository, "--clobber",
+      ...pending.map(([, { filename }]) => filename));
+  }
   verifyRelease(getRelease(), local);
   gh("release", "edit", tag, "--repo", repository, "--draft=false", "--latest");
   release = getRelease();
