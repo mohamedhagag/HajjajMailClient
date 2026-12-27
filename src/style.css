@@ -1447,6 +1447,42 @@ input[type="checkbox"] {
 .account-signature .signature-source {
   font-family: monospace;
 }
+.account-signature > strong {
+  color: var(--text);
+  font-size: 13px;
+}
+.signature-editor {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+.signature-mode {
+  display: flex;
+  gap: 4px;
+}
+.signature-mode button[aria-pressed="true"] {
+  background: var(--tint);
+  color: var(--accent-text);
+}
+.signature-visual {
+  min-width: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  padding: 0 8px;
+  background: var(--panel);
+  color: var(--text);
+}
+.account-signature .signature-visual .tiptap {
+  min-height: 96px;
+  max-height: 25vh;
+}
+.signature-visual img {
+  max-width: 100% !important;
+  object-fit: contain;
+}
+.signature-visual img.ProseMirror-selectednode {
+  outline: 2px solid var(--accent-text);
+}
 .account-signature-preview {
   max-height: 25vh;
   min-width: 0;

@@ -444,7 +444,16 @@ pub fn build_message(
     }
     let text = draft["body"].as_str().unwrap_or_default().to_owned();
     let mut content = if let Some(html) = draft["html"].as_str().filter(|html| !html.is_empty()) {
-        MultiPart::mixed().multipart(MultiPart::alternative_plain_html(text, html.to_owned()))
+        let alternatives = match draft["inlineImages"]
+            .as_array()
+            .filter(|images| !images.is_empty())
+        {
+            Some(images) => MultiPart::alternative()
+                .singlepart(SinglePart::plain(text))
+                .multipart(html_with_images(html, images)?),
+            None => MultiPart::alternative_plain_html(text, html.to_owned()),
+        };
+        MultiPart::mixed().multipart(alternatives)
     } else {
         MultiPart::mixed().singlepart(SinglePart::plain(text))
     };
@@ -480,6 +489,66 @@ pub fn build_message(
         }
     }
     Ok(builder.multipart(content)?)
+}
+
+fn html_with_images(html: &str, images: &[Value]) -> Result<MultiPart> {
+    let mut related = MultiPart::related().singlepart(SinglePart::html(html.to_owned()));
+    for image in images {
+        let cid = required(image, "cid")?;
+        if !cid.ends_with("@hajjaj-mail.local")
+            || cid.len() > 100
+            || !cid
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b".-@".contains(&byte))
+        {
+            bail!("Invalid content ID for an inline image");
+        }
+        let media_type = required(image, "type")?;
+        if !matches!(
+            media_type,
+            "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+        ) {
+            bail!("Unsupported inline image format");
+        }
+        let bytes = STANDARD.decode(required(image, "data")?)?;
+        related = related.singlepart(
+            Attachment::new_inline(cid.to_owned()).body(bytes, ContentType::parse(media_type)?),
+        );
+    }
+    Ok(related)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signature_logo_survives_mime_round_trip() {
+        let cid = "logo-123@hajjaj-mail.local";
+        let data = "R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs=";
+        let html = format!("<p>Hello</p><img src=\"cid:{cid}\" alt=\"Logo\">");
+        let draft = json!({
+            "to": "recipient@example.org",
+            "subject": "Embedded logo",
+            "body": "Hello\nLogo",
+            "html": html,
+            "inlineImages": [{ "cid": cid, "type": "image/gif", "data": data }],
+        });
+        let bytes = build_message(&json!({"email": "sender@example.org"}), &draft, None)
+            .unwrap()
+            .formatted();
+        let parsed = MessageParser::default().parse(&bytes).unwrap();
+        assert_eq!(
+            parsed.body_text(0).unwrap().replace("\r\n", "\n").trim(),
+            "Hello\nLogo",
+        );
+        let html = html_body(&parsed).unwrap();
+        assert!(html.contains(&format!("cid:{cid}")));
+        assert_eq!(
+            inline_images(&parsed, Some(html)).unwrap().get(cid),
+            Some(&format!("data:image/gif;base64,{data}")),
+        );
+    }
 }
 
 pub struct SubmissionError {

@@ -110,7 +110,7 @@ import {
 import { SettingsDialog } from "./settings";
 import { ComposerWindow } from "./composer-window";
 import { composedHtml, composerFontSize } from "./composer-font-size";
-import { draftSignature } from "./signature";
+import { draftSignature, embedSignatureImages } from "./signature";
 import { Outbox } from "./outbox";
 import { draftFromMailto, MailBody, type MessageContentMenu } from "./mail-body";
 import { MessageListDivider } from "./message-list-divider";
@@ -1709,7 +1709,6 @@ function App() {
     }
     const sender = draft.accountId || accounts[0]?.id;
     const signature = draftSignature(draft, accounts);
-    const html = composedHtml(draft, signature);
     const body = [draft.body, signature.text].filter(Boolean).join("\n\n");
     if (!sender || !desktop) {
       if (!showDemo) {
@@ -1725,7 +1724,7 @@ function App() {
           subject: draft.subject || "(No subject)",
           date: new Date().toISOString(),
           body,
-          html,
+          html: composedHtml(draft, signature),
           preview: body,
           read: true,
           starred: false,
@@ -1737,7 +1736,9 @@ function App() {
     } else {
       setBusy(true);
       try {
-        await desktop.queue(draftId, sender, { ...draft, html, body });
+        const embedded = embedSignatureImages(signature.html);
+        const html = composedHtml(draft, { ...signature, html: embedded.html });
+        await desktop.queue(draftId, sender, { ...draft, html, body, inlineImages: embedded.inlineImages });
         feedback("Message queued in Outbox");
       } catch (reason) {
         setSendError(describeError(reason));

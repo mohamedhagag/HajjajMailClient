@@ -71,6 +71,7 @@ export type Draft = {
   accountId?: string;
   fontSize?: number;
   html?: string;
+  inlineImages?: { cid: string; type: string; data: string }[];
   calendar?: { method: "REQUEST" | "REPLY" | "CANCEL"; data: string };
   inReplyTo?: string;
   references?: string[];

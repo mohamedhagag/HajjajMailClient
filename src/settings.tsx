@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   ArrowLeft,
   Bell,
@@ -19,7 +19,6 @@ import {
 import { version } from "../package.json";
 import { ColorPicker } from "./color-picker";
 import { FontSizeSelect } from "./composer-font-size";
-import { prepareSignature, SignaturePreview } from "./signature";
 import { Avatar, Modal, type Theme } from "./components";
 import gmailLogo from "./provider-logos/gmail.png";
 import yahooLogo from "./provider-logos/yahoo.png";
@@ -41,6 +40,8 @@ import {
   type TitleBarStatus,
   type UpdateStatus,
 } from "./data";
+
+const SignatureEditor = lazy(() => import("./signature-editor").then(({ SignatureEditor }) => ({ default: SignatureEditor })));
 
 const sections = [
   { id: "accounts", label: "Accounts", icon: UsersRound },
@@ -652,12 +653,6 @@ function Accounts({
   const heading = useRef<HTMLHeadingElement>(null);
   const returnFocus = useRef<HTMLButtonElement>(null);
   const editorOpen = Boolean(editing);
-  const signatureText = editing?.signature;
-  const signatureHtml = editing?.signatureHtml;
-  const signature = useMemo(
-    () => prepareSignature({ signature: signatureText, signatureHtml }),
-    [signatureText, signatureHtml],
-  );
   useEffect(() => {
     let active = true;
     void desktop
@@ -927,6 +922,15 @@ function Accounts({
                   )}
                 </div>
                 <div className="account-signature">
+                  <strong>Signature</strong>
+                  <Suspense fallback={<p className="settings-description">Opening signature editor…</p>}>
+                    <SignatureEditor
+                      html={editing.signatureHtml ?? ""}
+                      onChange={(signatureHtml) =>
+                        setEditing((account) => account ? { ...account, signatureHtml } : account)
+                      }
+                    />
+                  </Suspense>
                   <label htmlFor="account-signature">Plain-text signature</label>
                   <textarea
                     id="account-signature"
@@ -941,33 +945,6 @@ function Accounts({
                   <span id="account-signature-hint" className="settings-description">
                     Leave blank to generate a text version from the HTML signature.
                   </span>
-                  <label htmlFor="account-signature-html">HTML signature</label>
-                  <textarea
-                    id="account-signature-html"
-                    className="signature-source"
-                    aria-describedby="account-signature-html-hint"
-                    dir="ltr"
-                    spellCheck={false}
-                    rows={4}
-                    maxLength={65536}
-                    placeholder={'<strong>Your name</strong><br>Company'}
-                    value={editing.signatureHtml ?? ""}
-                    onChange={(event) =>
-                      setEditing({ ...editing, signatureHtml: event.target.value })
-                    }
-                  />
-                  <span id="account-signature-html-hint" className="settings-description">
-                    Optional. Paste HTML for formatting, links, and logos.
-                  </span>
-                  {signature.html && (
-                    <div
-                      className="account-signature-preview"
-                      role="group"
-                      aria-label="HTML signature preview"
-                    >
-                      <SignaturePreview signature={signature} />
-                    </div>
-                  )}
                 </div>
                 {existing && (
                   <div className="account-color-setting">

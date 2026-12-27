@@ -483,6 +483,8 @@ function normalizeSignature(value = "", limit = 4096) {
   return value.replace(/\r\n?/g, "\n").trim();
 }
 
+const maxSignatureHtml = 1024 * 1024;
+
 function installHandlers() {
   const handle = (name, callback) =>
     ipcMain.handle(name, (event, ...args) => {
@@ -556,7 +558,7 @@ function installHandlers() {
     const config = {
       ...account,
       signature: normalizeSignature(account.signature ?? old?.signature),
-      signatureHtml: normalizeSignature(account.signatureHtml ?? old?.signatureHtml, 65536),
+      signatureHtml: normalizeSignature(account.signatureHtml ?? old?.signatureHtml, maxSignatureHtml),
       davUrl: "",
       calDavUrl: davUrl(account.calDavUrl ?? legacy),
       cardDavUrl: davUrl(account.cardDavUrl ?? legacy),
@@ -595,7 +597,7 @@ function installHandlers() {
         ...account,
         name: name.trim() || account.email,
         signature: normalized,
-        signatureHtml: normalizeSignature(signatureHtml ?? account.signatureHtml, 65536),
+        signatureHtml: normalizeSignature(signatureHtml ?? account.signatureHtml, maxSignatureHtml),
       });
     });
   });
@@ -613,7 +615,7 @@ function installHandlers() {
       throw new Error("Choose a provider and enter your mailbox address.");
     const previous = accounts.find((account) => account.id === id);
     const normalized = normalizeSignature(signature ?? previous?.signature);
-    const normalizedHtml = normalizeSignature(signatureHtml ?? previous?.signatureHtml, 65536);
+    const normalizedHtml = normalizeSignature(signatureHtml ?? previous?.signatureHtml, maxSignatureHtml);
     if (
       id &&
       (previous?.provider !== provider ||

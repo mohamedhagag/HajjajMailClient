@@ -16,6 +16,7 @@ const signatureStyles = new Set([
   ]),
 ]);
 const textBlocks = new Set(["BLOCKQUOTE", "DIV", "H1", "H2", "H3", "H4", "HR", "LI", "P", "TR"]);
+const inlineImage = /^data:(image\/(?:png|gif|jpeg|webp));base64,([a-z0-9+/=]+)$/i;
 
 function signatureText(node: Node): string {
   if (node.nodeType === Node.TEXT_NODE)
@@ -27,11 +28,7 @@ function signatureText(node: Node): string {
   return node.nodeName === "TD" || node.nodeName === "TH" ? text + " " : text;
 }
 
-export function prepareSignature(account?: Pick<Account, "signature" | "signatureHtml">) {
-  const plain = account?.signature?.trim() ?? "";
-  const source = account?.signatureHtml?.trim() ?? "";
-  if (!source) return { text: plain, html: "", previewHtml: "" };
-
+function signatureTemplate(source: string) {
   const signature = DOMPurify.sanitize(source, {
     ALLOWED_TAGS: signatureTags,
     ALLOWED_ATTR: [
@@ -43,8 +40,8 @@ export function prepareSignature(account?: Pick<Account, "signature" | "signatur
     ALLOW_DATA_ATTR: false,
     RETURN_DOM_FRAGMENT: true,
   });
-  if (!signature) return { text: plain, html: "", previewHtml: "" };
   const template = document.createElement("template");
+  if (!signature) return template;
   template.content.append(signature);
   for (const element of template.content.querySelectorAll<HTMLElement>("[style]")) {
     const style = document.createElement("span").style;
@@ -64,11 +61,22 @@ export function prepareSignature(account?: Pick<Account, "signature" | "signatur
   }
   for (const image of template.content.querySelectorAll("img")) {
     const source = image.getAttribute("src")?.trim() ?? "";
-    if (!/^https:\/\//i.test(source) &&
-        !/^data:image\/(?:png|gif|jpeg|webp);base64,[a-z0-9+/=]+$/i.test(source)) {
+    if (!/^https:\/\//i.test(source) && !inlineImage.test(source)) {
       image.replaceWith(document.createTextNode(image.alt));
     }
   }
+  return template;
+}
+
+export function sanitizeSignatureHtml(source: string) {
+  return signatureTemplate(source).innerHTML;
+}
+
+export function prepareSignature(account?: Pick<Account, "signature" | "signatureHtml">) {
+  const plain = account?.signature?.trim() ?? "";
+  const source = account?.signatureHtml?.trim() ?? "";
+  if (!source) return { text: plain, html: "", previewHtml: "" };
+  const template = signatureTemplate(source);
 
   const derived = signatureText(template.content)
     .replace(/ *\n */g, "\n")
@@ -84,6 +92,27 @@ export function prepareSignature(account?: Pick<Account, "signature" | "signatur
 
 export const draftSignature = (draft: Draft, accounts: Account[]) =>
   prepareSignature(accounts.find((account) => account.id === (draft.accountId || accounts[0]?.id)));
+
+export function embedSignatureImages(html: string) {
+  const images = new Map<string, NonNullable<Draft["inlineImages"]>[number]>();
+  if (!/data:/i.test(html)) return { html, inlineImages: [] };
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  for (const image of template.content.querySelectorAll("img[src]")) {
+    const source = image.getAttribute("src")!.trim();
+    const match = inlineImage.exec(source);
+    if (!match) continue;
+    const [, type, data] = match;
+    const part = images.get(source) ?? {
+      cid: crypto.randomUUID() + "@hajjaj-mail.local",
+      type: type.toLowerCase(),
+      data,
+    };
+    images.set(source, part);
+    image.setAttribute("src", "cid:" + part.cid);
+  }
+  return { html: template.innerHTML, inlineImages: [...images.values()] };
+}
 
 export function SignaturePreview({ signature }: { signature: ReturnType<typeof prepareSignature> }) {
   return signature.previewHtml
