@@ -477,9 +477,9 @@ function createWindow(startInTray, savedState) {
   if (startInTray && !tray) reveal();
 }
 
-function normalizeSignature(value = "") {
-  if (typeof value !== "string" || value.length > 4096)
-    throw new Error("Keep the signature to 4096 characters or fewer.");
+function normalizeSignature(value = "", limit = 4096) {
+  if (typeof value !== "string" || value.length > limit)
+    throw new Error(`Keep the signature to ${limit} characters or fewer.`);
   return value.replace(/\r\n?/g, "\n").trim();
 }
 
@@ -556,6 +556,7 @@ function installHandlers() {
     const config = {
       ...account,
       signature: normalizeSignature(account.signature ?? old?.signature),
+      signatureHtml: normalizeSignature(account.signatureHtml ?? old?.signatureHtml, 65536),
       davUrl: "",
       calDavUrl: davUrl(account.calDavUrl ?? legacy),
       cardDavUrl: davUrl(account.cardDavUrl ?? legacy),
@@ -582,7 +583,7 @@ function installHandlers() {
       { ...config, secret },
     ]);
   });
-  handle("account-oauth-settings", (id, name, signature) => {
+  handle("account-oauth-settings", (id, name, signature, signatureHtml) => {
     if (typeof name !== "string") throw new Error("Enter an account name.");
     const normalized = normalizeSignature(signature);
     return writeAccounts((items) => {
@@ -594,6 +595,7 @@ function installHandlers() {
         ...account,
         name: name.trim() || account.email,
         signature: normalized,
+        signatureHtml: normalizeSignature(signatureHtml ?? account.signatureHtml, 65536),
       });
     });
   });
@@ -602,7 +604,7 @@ function installHandlers() {
     outlook: !!oauthRegistrations.outlook,
   }));
   let signingIn = false;
-  handle("account-oauth", async ({ provider, email, business, id, name, signature }) => {
+  handle("account-oauth", async ({ provider, email, business, id, name, signature, signatureHtml }) => {
     const defaults = oauth.providers[provider];
     if (
       !Object.hasOwn(oauth.providers, provider) ||
@@ -611,6 +613,7 @@ function installHandlers() {
       throw new Error("Choose a provider and enter your mailbox address.");
     const previous = accounts.find((account) => account.id === id);
     const normalized = normalizeSignature(signature ?? previous?.signature);
+    const normalizedHtml = normalizeSignature(signatureHtml ?? previous?.signatureHtml, 65536);
     if (
       id &&
       (previous?.provider !== provider ||
@@ -640,6 +643,7 @@ function installHandlers() {
       const config = {
         id: previous?.id || require("node:crypto").randomUUID(),
         signature: normalized,
+        signatureHtml: normalizedHtml,
         name:
           typeof name === "string"
             ? name.trim() || email

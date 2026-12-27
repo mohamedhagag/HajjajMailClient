@@ -8,6 +8,7 @@ export type Account = {
   name: string;
   email: string;
   signature?: string;
+  signatureHtml?: string;
   username: string;
   imapHost: string;
   imapPort: number;
@@ -140,6 +141,7 @@ export type OAuthDetails = {
   email: string;
   name?: string;
   signature?: string;
+  signatureHtml?: string;
   business: boolean;
   id?: string;
 };
@@ -182,7 +184,7 @@ export type Desktop = {
   ): Promise<T>;
   oauthAvailability(): Promise<Record<OAuthDetails["provider"], boolean>>;
   oauthAccount(details: OAuthDetails): Promise<Account[]>;
-  saveOAuthAccountSettings(id: string, name: string, signature: string): Promise<Account[]>;
+  saveOAuthAccountSettings(id: string, name: string, signature: string, signatureHtml: string): Promise<Account[]>;
   outbox(): Promise<OutboxEntry[]>;
   queue(id: string, accountId: string, draft: Draft): Promise<void>;
   queueBatch(
@@ -218,9 +220,6 @@ declare global {
 }
 
 export const desktop = window.desktop;
-export const draftSignature = (draft: Draft, accounts: Account[]) =>
-  accounts.find((account) => account.id === (draft.accountId || accounts[0]?.id))
-    ?.signature?.trim() || "";
 export const draftBlank: Draft = {
   to: "",
   cc: "",

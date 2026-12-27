@@ -36,7 +36,7 @@ export function FontSizeSelect({
   );
 }
 
-export function composedHtml(draft: Draft, signature = "") {
+export function composedHtml(draft: Draft, signature: { text: string; html: string }) {
   const size = composerFontSize(draft.fontSize);
   const content = document.createElement("template");
   if (draft.html) {
@@ -58,7 +58,7 @@ export function composedHtml(draft: Draft, signature = "") {
       }
       if (element.style.length === 0) element.removeAttribute("style");
     }
-  } else if (draft.body || !signature) {
+  } else if (draft.body || (!signature.text && !signature.html)) {
     for (const line of draft.body.split(/\r?\n/)) {
       const paragraph = document.createElement("p");
       paragraph.dir = "auto";
@@ -67,15 +67,20 @@ export function composedHtml(draft: Draft, signature = "") {
       content.content.append(paragraph);
     }
   }
-  if (signature) {
+  if (signature.text || signature.html) {
     const block = document.createElement("div");
+    block.dir = "auto";
     if (draft.html || draft.body) block.style.marginTop = "1em";
-    for (const line of signature.split("\n")) {
-      const row = document.createElement("div");
-      row.dir = "auto";
-      if (line) row.textContent = line;
-      else row.append(document.createElement("br"));
-      block.append(row);
+    if (signature.html) {
+      block.innerHTML = signature.html;
+    } else {
+      for (const line of signature.text.split("\n")) {
+        const row = document.createElement("div");
+        row.dir = "auto";
+        if (line) row.textContent = line;
+        else row.append(document.createElement("br"));
+        block.append(row);
+      }
     }
     content.content.append(block);
   }

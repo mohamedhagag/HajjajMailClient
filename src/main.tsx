@@ -67,7 +67,6 @@ import {
   type DesktopAction,
   Draft,
   draftBlank,
-  draftSignature,
   Folder,
   Item,
   Mail as Message,
@@ -111,6 +110,7 @@ import {
 import { SettingsDialog } from "./settings";
 import { ComposerWindow } from "./composer-window";
 import { composedHtml, composerFontSize } from "./composer-font-size";
+import { draftSignature } from "./signature";
 import { Outbox } from "./outbox";
 import { draftFromMailto, MailBody, type MessageContentMenu } from "./mail-body";
 import { MessageListDivider } from "./message-list-divider";
@@ -1710,7 +1710,7 @@ function App() {
     const sender = draft.accountId || accounts[0]?.id;
     const signature = draftSignature(draft, accounts);
     const html = composedHtml(draft, signature);
-    const body = [draft.body, signature].filter(Boolean).join("\n\n");
+    const body = [draft.body, signature.text].filter(Boolean).join("\n\n");
     if (!sender || !desktop) {
       if (!showDemo) {
         setSendError("Connect an account to send mail.");
@@ -1724,9 +1724,9 @@ function App() {
           address: draft.to,
           subject: draft.subject || "(No subject)",
           date: new Date().toISOString(),
-          body: draft.body,
+          body,
           html,
-          preview: draft.body,
+          preview: body,
           read: true,
           starred: false,
           files: draft.files.map((f) => f.name),

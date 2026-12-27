@@ -1444,6 +1444,18 @@ input[type="checkbox"] {
   color: var(--text);
   font: inherit;
 }
+.account-signature .signature-source {
+  font-family: monospace;
+}
+.account-signature-preview {
+  max-height: 25vh;
+  min-width: 0;
+  overflow: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--text);
+}
 .about-build {
   display: grid;
   grid-template-columns: max-content 1fr;
@@ -1749,9 +1761,18 @@ input[type="checkbox"] {
   margin: 6px 0 10px;
   padding: 9px 3px;
   border-top: 1px solid var(--line);
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
   line-height: 1.6;
+}
+.signature-text {
+  white-space: pre-wrap;
+}
+.signature-html {
+  overflow-wrap: anywhere;
+}
+.signature-html img {
+  max-width: 100% !important;
+  object-fit: contain;
 }
 .composer textarea {
   width: 100%;

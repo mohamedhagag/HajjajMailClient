@@ -11,8 +11,8 @@ contextBridge.exposeInMainWorld("desktop", {
     ipcRenderer.invoke("google-organizer", service, operation, account, data),
   oauthAvailability: () => ipcRenderer.invoke("oauth-availability"),
   oauthAccount: (details) => ipcRenderer.invoke("account-oauth", details),
-  saveOAuthAccountSettings: (id, name, signature) =>
-    ipcRenderer.invoke("account-oauth-settings", id, name, signature),
+  saveOAuthAccountSettings: (id, name, signature, signatureHtml) =>
+    ipcRenderer.invoke("account-oauth-settings", id, name, signature, signatureHtml),
   outbox: () => ipcRenderer.invoke("outbox-list"),
   queue: (id, account, draft) =>
     ipcRenderer.invoke("outbox-queue", id, account, draft),

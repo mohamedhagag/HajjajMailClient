@@ -10,8 +10,8 @@ Download Hajjaj Mail from [GitHub Releases](https://github.com/mohamedhagag/Hajj
 
 | Platform | Download | How to open |
 | --- | --- | --- |
-| Linux x86-64 | [v0.5.40 AppImage](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.40/Hajjaj-Mail-0.5.40-x86_64.AppImage) | Make it executable in your file manager, then open it. |
-| Windows x64 | [v0.5.40 Setup EXE](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.40/Hajjaj-Mail-0.5.40-x64-Setup.exe) | Run it once to install and launch Hajjaj Mail and create shortcuts. |
+| Linux x86-64 | [v0.5.41 AppImage](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.41/Hajjaj-Mail-0.5.41-x86_64.AppImage) | Make it executable in your file manager, then open it. |
+| Windows x64 | [v0.5.41 Setup EXE](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.41/Hajjaj-Mail-0.5.41-x64-Setup.exe) | Run it once to install and launch Hajjaj Mail and create shortcuts. |
 
 These downloads use hosted Gmail sign-in. You don’t need to create or enter an OAuth client ID. The [build guide](docs/builds.md) covers packaging for Windows, Linux, and macOS.
 
@@ -36,7 +36,7 @@ Each build command increments the patch version once and keeps the npm and Rust 
 
 Open **Settings → Accounts → Add account** and choose your provider.
 
-To set a signature, open an account under **Settings → Accounts**, enter its signature, and save. The composer shows the signature for the selected **From** address and includes it in outgoing messages.
+To set a signature, open an account under **Settings → Accounts**, enter a plain-text signature or paste an HTML signature, and save. The composer shows the signature for the selected **From** address. If you enter HTML, Hajjaj Mail uses it in the formatted email and generates a plain-text version when you leave the plain-text field blank.
 
 ![Hajjaj Mail setup options for Gmail, Yahoo Mail, Zoho Mail, and other mail servers](docs/screenshots/accounts.png)
 
