@@ -4,7 +4,7 @@ use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 
 fn timestamp() -> i64 {
-    chrono::Utc::now().timestamp()
+    jiff::Timestamp::now().as_second()
 }
 
 pub fn execute(command: &str, input: &Value) -> Result<Value> {
@@ -56,7 +56,7 @@ pub fn execute(command: &str, input: &Value) -> Result<Value> {
                 let created: i64 = row.get(3)?;
                 Ok(json!({
                     "id":row.get::<_,String>(0)?, "accountId":row.get::<_,String>(1)?,
-                    "status":row.get::<_,String>(2)?, "date":chrono::DateTime::from_timestamp(created,0).map(|date|date.to_rfc3339()),
+                    "status":row.get::<_,String>(2)?, "date":jiff::Timestamp::from_second(created).ok().map(|date|date.to_string()),
                     "attempts":row.get::<_,u32>(4)?, "error":row.get::<_,String>(5)?,
                     "to":row.get::<_,Option<String>>(6)?.unwrap_or_default(), "subject":row.get::<_,Option<String>>(7)?.unwrap_or_default()
                 }))

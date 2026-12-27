@@ -1,3 +1,4 @@
+import type { FolderEntry } from "./folders";
 import type { Meeting } from "./invitations";
 export type GoogleService = "calendar" | "contacts" | "tasks";
 export type Account = {
@@ -79,9 +80,7 @@ export type Draft = {
   inReplyTo?: string;
   references?: string[];
 };
-export type Folder = {
-  name: string;
-  attributes: string[];
+export type Folder = FolderEntry & {
   syncState?: [messages: number, uidNext: number, uidValidity: number, unseen: number] | null;
 };
 export type MailNotificationTarget = {
@@ -450,10 +449,12 @@ export function messageTime(value: string) {
       hour: "numeric",
       minute: "2-digit",
     }).format(date);
-  if (dayKey(date) === dayKey(dateAt(-1, 0))) return "Yesterday";
   return new Intl.DateTimeFormat(undefined, {
+    ...(date.getFullYear() !== new Date().getFullYear() && { year: "numeric" }),
     month: "short",
     day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
   }).format(date);
 }
 export function describeError(error: unknown) {

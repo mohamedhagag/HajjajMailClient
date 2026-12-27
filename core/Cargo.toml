@@ -1,21 +1,24 @@
 [package]
 name = "hajjaj-core"
-version = "0.5.45"
+version = "0.5.46"
 edition = "2024"
 
 [dependencies]
 anyhow = "1"
+async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
 base64 = "0.22"
-chrono = { version = "0.4", features = ["serde"] }
-imap = "2.4"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+jiff = { version = "1.1", default-features = false, features = ["std"] }
 lettre = "0.11"
-mail-auth = { version = "0.9.1", default-features = false, features = ["ring"] }
-mail-parser = "0.11"
+mail-auth = { version = "0.17", default-features = false, features = ["aws-lc-rs"] }
+mail-parser = { version = "1.1", features = ["full_encoding"] }
 native-tls = "0.2"
 psl = "2.1.284"
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls-native-roots"] }
-roxmltree = "0.20"
-rusqlite = { version = "0.37", features = ["bundled"] }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls"] }
+roxmltree = "0.21"
+rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt", "time"] }
+tokio = { version = "1", features = ["io-util", "net", "rt", "time"] }
+tokio-io-timeout = "1.2"
+tokio-native-tls = "0.3"

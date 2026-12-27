@@ -23,6 +23,8 @@ const { readRegistration } = require("./oauth-registration.cjs");
 const { brokerUrl, createBroker, readBroker } = require("./gmail-broker.cjs");
 const { createStartup } = require("./startup.cjs");
 const { createInboxWatchers } = require("./imap-idle.cjs");
+const { createLoginGuard } = require("./login-guard.cjs");
+const { menuTemplate } = require("./menu.cjs");
 const { createUpdater } = require("./updates.cjs");
 const {
   readWindowState,
@@ -78,6 +80,9 @@ const operations = new Set([
   "sync",
   "flag",
   "move",
+  "empty",
+  "delete",
+  "mark_all_read",
   "attachment",
   "message_source",
   "unsubscribe_headers",
@@ -107,15 +112,19 @@ const executable = () =>
     process.platform === "win32" ? "hajjaj-core.exe" : "hajjaj-core",
   );
 const publicAccounts = () => accounts.map(({ secret, ...account }) => account);
+const loginGuard = createLoginGuard();
+const longOperations = new Set(["empty", "delete", "mark_all_read", "move"]);
 const inboxWatchers = createInboxWatchers({
   executable,
   authenticate: (account) =>
     schedule(account.id, async () => {
       const active = accounts.find((item) => item.id === account.id);
       if (!active) throw new Error("That account is no longer connected.");
+      loginGuard.check(active);
       const { secret, ...config } = active;
       return { account: config, password: await credential(active) };
     }),
+  onRejected: rejectSignIn,
   onChange: (accountId) => {
     if (window && !window.isDestroyed() && !quitting) {
       window.webContents.send("app-action", { type: "inbox-changed", accountId });
@@ -137,7 +146,32 @@ function writeAccounts(change) {
   return operation;
 }
 
-function run(input) {
+function rejectSignIn(id) {
+  // Read the account again because a token refresh can replace its secret.
+  const account = accounts.find((item) => item.id === id);
+  if (account) loginGuard.rejected(account);
+}
+
+async function runMail(input) {
+  const { id } = input.account;
+  try {
+    const result = await run(input, longOperations.has(input.command) ? 600_000 : undefined);
+    if (result?.code === "sign-in-rejected") rejectSignIn(id);
+    else if (!result?.queued) loginGuard.accepted(id);
+    return result;
+  } catch (error) {
+    if (error.code === "sign-in-rejected") {
+      rejectSignIn(id);
+      const { email } = accounts.find((item) => item.id === id) ?? {};
+      throw new Error(
+        `The mail server rejected the sign-in for ${email}. Check the password in Settings → Accounts.`,
+      );
+    }
+    throw error;
+  }
+}
+
+function run(input, timeoutMs = 90_000) {
   return new Promise((resolve, reject) => {
     const child = spawn(executable(), [], {
       stdio: ["pipe", "pipe", "ignore"],
@@ -148,7 +182,7 @@ function run(input) {
     const timeout = setTimeout(() => {
       child.kill();
       reject(new Error("The server took too long to respond."));
-    }, 90000);
+    }, timeoutMs);
     child.stdout.on("data", (data) => {
       bytes += data.length;
       if (bytes <= 80 * 1024 * 1024) chunks.push(data);
@@ -172,7 +206,7 @@ function run(input) {
       clearTimeout(timeout);
       try {
         const response = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-        if (!response.ok) reject(new Error(response.error));
+        if (!response.ok) reject(Object.assign(new Error(response.error), { code: response.code }));
         else resolve(response.data);
       } catch {
         reject(
@@ -242,6 +276,9 @@ async function credential(account) {
   refreshing.set(account, pending);
   try {
     return await pending;
+  } catch (error) {
+    if (error.reconnect) loginGuard.rejected(account);
+    throw error;
   } finally {
     refreshing.delete(account);
   }
@@ -475,7 +512,8 @@ function createWindow(startInTray, savedState) {
   } catch (error) {
     console.warn("Tray unavailable:", error.message);
   }
-  Menu.setApplicationMenu(null);
+  const template = menuTemplate(process.platform, action);
+  Menu.setApplicationMenu(template && Menu.buildFromTemplate(template));
   if (startInTray && !tray) reveal();
 }
 
@@ -764,9 +802,10 @@ function installHandlers() {
     const account = accounts.find((item) => item.id === id);
     if (!account) return publicAccounts();
     await schedule(id, () => run({ command: "purge", account: { id } }));
+    loginGuard.accepted(id);
     return writeAccounts((items) => items.filter((item) => item.id !== id));
   });
-  handle("core", async (command, id, data) => {
+  handle("core", async (command, id, data = {}) => {
     if (!operations.has(command) || command === "purge")
       throw new Error("Unsupported operation.");
     const account = accounts.find((item) => item.id === id);
@@ -792,14 +831,28 @@ function installHandlers() {
             : config.calDavUrl) ?? config.davUrl;
         if (!url) throw new Error("Add the DAV URL in account settings.");
       }
-      const password = await credential(active);
-      const result = await run({
-        ...data,
+      const { manual, ...fields } = data;
+      const isMail = !command.startsWith("dav_");
+      let offline = false;
+      if (isMail) {
+        if (manual) loginGuard.allowOnce(id);
+        try {
+          loginGuard.check(active);
+        } catch (error) {
+          // Flag changes are queued locally and sync after the next sign-in.
+          if (command !== "flag") throw error;
+          offline = true;
+        }
+      }
+      const password = offline ? "" : await credential(active);
+      const result = await (isMail ? runMail : run)({
+        ...fields,
         command,
         account: config,
         password,
         url,
         username: config.username,
+        offline,
       });
       if (command === "attachment" && typeof data.index === "number") {
         const name = path.basename(result.name.replaceAll("\\", "/"));

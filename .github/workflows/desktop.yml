@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -59,8 +60,7 @@ jobs:
       - name: Install Rust
         shell: bash
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
+          rustup toolchain install
       - name: Install the Apple Silicon Rust target
         if: matrix.mac_arch == 'arm64'
         run: rustup target add aarch64-apple-darwin
@@ -77,6 +77,14 @@ jobs:
           key: appimage-runtime-${{ runner.arch }}-${{ hashFiles('scripts/appimage/build-runtime.sh', 'scripts/appimage/auto-extract.patch') }}
       - name: Install JavaScript dependencies
         run: npm ci --no-audit --no-fund
+      - name: Test the desktop app
+        if: runner.os == 'Linux'
+        run: npm test
+      - name: Check the mail engine
+        if: runner.os == 'Linux'
+        run: |
+          cargo fmt --check --manifest-path core/Cargo.toml
+          cargo clippy --release --locked --all-targets --manifest-path core/Cargo.toml -- -D warnings
       - name: Test the mail engine
         if: runner.os == 'Linux'
         run: cargo test --release --locked --manifest-path core/Cargo.toml

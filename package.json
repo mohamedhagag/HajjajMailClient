@@ -1,6 +1,6 @@
 {
   "name": "hajjaj-mail",
-  "version": "0.5.45",
+  "version": "0.5.46",
   "description": "A desktop workspace for mail, calendar, contacts and tasks",
   "author": "Hajjaj Mail",
   "main": "desktop/main.cjs",
@@ -12,6 +12,7 @@
     "core": "node scripts/build.cjs core",
     "start": "node scripts/build.cjs start",
     "package": "node scripts/build.cjs directory",
+    "test": "tsc --noEmit && node --test test/*.test.mjs",
     "preview": "vite preview --host 127.0.0.1",
     "package:release": "node scripts/build.cjs release",
     "package:appimage": "node scripts/build.cjs appimage",
@@ -67,7 +68,7 @@
     "afterPack": "scripts/package-oauth.cjs"
   },
   "dependencies": {
-    "@fontsource-variable/inter": "^6.0.0",
+    "@fontsource-variable/inter": "^6.0.1",
     "@fontsource-variable/manrope": "^6.0.0",
     "@tiptap/core": "^3.35.3",
     "@tiptap/extension-table": "^3.35.3",
@@ -86,9 +87,22 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "electron": "^45.8.2",
-    "electron-builder": "^26.18.0",
+    "electron-builder": "^26.18.1",
     "proper-lockfile": "^4.1.2",
     "typescript": "^7.1.2",
     "vite": "^8.4.6"
+  },
+  "overrides": {
+    "app-builder-lib": {
+      "minimatch": "^11.0.28",
+      "semver": "^7.8.6"
+    },
+    "@electron/universal": {
+      "minimatch": "^11.0.28",
+      "dir-compare": {
+        "minimatch": "^3.1.5"
+      }
+    },
+    "tar": "^8.2.2"
   }
 }

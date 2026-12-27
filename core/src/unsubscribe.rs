@@ -79,16 +79,16 @@ fn parse_links(mut input: &str) -> Vec<Url> {
 }
 
 pub fn options(message: &Message<'_>) -> Option<Unsubscribe> {
-    let links = parse_links(message.header_raw("List-Unsubscribe")?);
+    let headers = message.headers();
+    let raw = |name| Some(String::from_utf8_lossy(headers.get(name)?.raw_value()));
+    let links = parse_links(&raw("List-Unsubscribe")?);
     if links.is_empty() {
         return None;
     }
-    let one_click = (message
-        .header_raw("List-Unsubscribe-Post")
-        .is_some_and(|value| value.trim() == ONE_CLICK)
-        && message.header_values("List-Unsubscribe").count() == 1
-        && message.header_values("List-Unsubscribe-Post").count() == 1
-        && message.header("DKIM-Signature").is_some())
+    let one_click = (raw("List-Unsubscribe-Post").is_some_and(|value| value.trim() == ONE_CLICK)
+        && headers.all("List-Unsubscribe").count() == 1
+        && headers.all("List-Unsubscribe-Post").count() == 1
+        && headers.contains("DKIM-Signature"))
     .then(|| {
         links
             .iter()
@@ -127,41 +127,40 @@ fn is_public(ip: IpAddr) -> bool {
     }
 }
 
-pub fn perform(message: &Message<'_>, raw: &[u8], confirmed_url: &str) -> Result<()> {
-    let url = options(message)
+/// Checks that the sender signed the one-click headers the person confirmed.
+pub async fn verify(message: &Message<'_>, raw: &[u8], confirmed_url: &str) -> Result<()> {
+    options(message)
         .and_then(|options| options.one_click)
         .filter(|url| url == confirmed_url)
         .context("The confirmed one-click unsubscribe address is unavailable.")?;
     let message = AuthenticatedMessage::parse(raw).context("Could not read the signed message.")?;
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    let verified = runtime.block_on(async {
-        let verifier = MessageAuthenticator::new_system_conf()
-            .map_err(|_| anyhow::anyhow!("Could not initialize DNS for verification."))?;
-        let signatures =
-            tokio::time::timeout(Duration::from_secs(8), verifier.verify_dkim(&message))
-                .await
-                .context("Timed out while verifying the message signature.")?;
-        Ok::<_, anyhow::Error>(signatures.iter().any(|result| {
-            result.result() == &DkimResult::Pass
-                && result.signature().is_some_and(|signature| {
-                    ["list-unsubscribe", "list-unsubscribe-post"]
-                        .iter()
-                        .all(|field| {
-                            signature
-                                .h
-                                .iter()
-                                .any(|name| name.eq_ignore_ascii_case(field))
-                        })
-                })
-        }))
-    })?;
+    let verifier = MessageAuthenticator::new_system_conf()
+        .map_err(|_| anyhow::anyhow!("Could not initialize DNS for verification."))?;
+    let signatures = tokio::time::timeout(Duration::from_secs(8), verifier.verify_dkim(&message))
+        .await
+        .context("Timed out while verifying the message signature.")?;
+    let verified = signatures.iter().any(|result| {
+        result.result() == &DkimResult::Pass
+            && result.signature().is_some_and(|signature| {
+                ["list-unsubscribe", "list-unsubscribe-post"]
+                    .iter()
+                    .all(|field| {
+                        signature
+                            .h
+                            .iter()
+                            .any(|name| name.eq_ignore_ascii_case(field))
+                    })
+            })
+    });
     if !verified {
         bail!("The unsubscribe headers could not be verified. Choose the web or email option.");
     }
+    Ok(())
+}
 
-    let url = Url::parse(&url)?;
+/// Sends the one-click request. Uses a blocking client, so call it outside the async runtime.
+pub fn submit(confirmed_url: &str) -> Result<()> {
+    let url = Url::parse(confirmed_url)?;
     let domain = url.domain().context("Invalid unsubscribe domain.")?;
     let addresses = (domain, 443)
         .to_socket_addrs()
@@ -223,10 +222,14 @@ mod tests {
             Some("https://example.org/leave?id=a+b"),
         );
         assert!(
-            perform(&message, raw.as_bytes(), "https://other.example/leave")
-                .unwrap_err()
-                .to_string()
-                .contains("confirmed")
+            crate::mail::block_on(verify(
+                &message,
+                raw.as_bytes(),
+                "https://other.example/leave"
+            ))
+            .unwrap_err()
+            .to_string()
+            .contains("confirmed")
         );
     }
 

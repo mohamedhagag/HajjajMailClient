@@ -2124,7 +2124,7 @@ input[type="checkbox"] {
 }
 [data-mail-layout="wide"] .mail-row {
   display: grid;
-  grid-template-columns: 40px minmax(0, 1fr) 66px;
+  grid-template-columns: 62px minmax(0, 1fr) 66px;
   align-items: stretch;
   margin: 0;
   border: 0;
@@ -2206,7 +2206,7 @@ input[type="checkbox"] {
 }
 @container wide-inbox (max-width: 570px) {
   [data-mail-layout="wide"] .mail-row {
-    grid-template-columns: 35px minmax(0, 1fr);
+    grid-template-columns: 57px minmax(0, 1fr);
   }
   [data-mail-layout="wide"] .row-quick-actions {
     display: none;
@@ -2955,4 +2955,90 @@ input[type="checkbox"] {
   .settings-nav {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+}
+
+.row-pick {
+  position: absolute;
+  z-index: 1;
+  inset: 20px auto auto 20px;
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+  opacity: 0;
+}
+.mail-row:hover .row-pick,
+.row-pick:focus-visible,
+.row-pick:checked,
+.picking .row-pick {
+  opacity: 1;
+}
+:is(.mail-row:hover, .picking .mail-row, .mail-row:has(.row-pick:focus-visible))
+  .row-pick ~ .mail-open .avatar {
+  visibility: hidden;
+}
+.mail-row.picked,
+.mail-row.picked:hover {
+  background: var(--selected);
+}
+[data-mail-layout="wide"] .row-pick {
+  position: static;
+  grid-area: 1 / 1;
+  align-self: center;
+  justify-self: start;
+  margin-inline-start: 13px;
+}
+.pick-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--selected);
+  font-size: 12px;
+}
+.pick-actions {
+  display: flex;
+  margin-inline-start: auto;
+}
+.empty-folder {
+  margin-inline-start: 10px;
+  color: var(--danger);
+  font-size: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+.move-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.move-search input {
+  flex: 1;
+}
+.move-folders {
+  display: grid;
+  max-height: 320px;
+  margin-top: 10px;
+  overflow: auto;
+}
+.move-folders button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 8px;
+  border-radius: 6px;
+  color: var(--text);
+  text-align: start;
+}
+.move-folders button:is(:hover, :focus-visible) {
+  background: var(--hover);
 }

@@ -212,18 +212,17 @@ fn resources(
         .and_then(|node| property(node, "DAV:", "href"))
         .and_then(|node| node.text())
         .and_then(|href| resolve(origin, &entry_url, href).ok());
-    if let Some(principal) = principal.filter(|url| *url != entry_url) {
-        if let Ok((url, xml)) = propfind(&principal, "0") {
-            if let Ok(doc) = Document::parse(&xml) {
-                add_home_sets(origin, &url, doc.root_element(), &mut endpoints, &mut found);
-            }
-        }
+    if let Some(principal) = principal.filter(|url| *url != entry_url)
+        && let Ok((url, xml)) = propfind(&principal, "0")
+        && let Ok(doc) = Document::parse(&xml)
+    {
+        add_home_sets(origin, &url, doc.root_element(), &mut endpoints, &mut found);
     }
     for endpoint in endpoints {
-        if let Ok((url, xml)) = propfind(&endpoint, "1") {
-            if let Ok(doc) = Document::parse(&xml) {
-                collect_resources(origin, &url, doc.root_element(), &mut found);
-            }
+        if let Ok((url, xml)) = propfind(&endpoint, "1")
+            && let Ok(doc) = Document::parse(&xml)
+        {
+            collect_resources(origin, &url, doc.root_element(), &mut found);
         }
     }
     Ok(found)

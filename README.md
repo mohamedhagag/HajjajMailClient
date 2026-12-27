@@ -10,21 +10,23 @@ Download Hajjaj Mail from [GitHub Releases](https://github.com/mohamedhagag/Hajj
 
 | Platform | Download | How to open |
 | --- | --- | --- |
-| Linux x86-64 | [v0.5.45 AppImage](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.45/Hajjaj-Mail-0.5.45-x86_64.AppImage) | Make it executable in your file manager, then open it. |
-| Windows x64 | [v0.5.45 Setup EXE](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.45/Hajjaj-Mail-0.5.45-x64-Setup.exe) | Run it once to install and launch Hajjaj Mail and create shortcuts. |
-| macOS Apple Silicon | [v0.5.45 ARM64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.45/Hajjaj-Mail-0.5.45-macOS-arm64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
-| macOS Intel | [v0.5.45 x64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.45/Hajjaj-Mail-0.5.45-macOS-x64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
+| Linux x86-64 | [v0.5.46 AppImage](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.46/Hajjaj-Mail-0.5.46-x86_64.AppImage) | Make it executable in your file manager, then open it. |
+| Windows x64 | [v0.5.46 Setup EXE](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.46/Hajjaj-Mail-0.5.46-x64-Setup.exe) | Run it once to install and launch Hajjaj Mail and create shortcuts. |
+| macOS Apple Silicon | [v0.5.46 ARM64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.46/Hajjaj-Mail-0.5.46-macOS-arm64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
+| macOS Intel | [v0.5.46 x64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.46/Hajjaj-Mail-0.5.46-macOS-x64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
 
 These downloads use hosted Gmail sign-in. You don’t need to create or enter an OAuth client ID. The [build guide](docs/builds.md) covers packaging for Windows, Linux, and macOS.
 
 On Windows and Linux, Hajjaj Mail checks GitHub Releases in the background and downloads matching updates. Open **Settings → About** to see the build version, check manually, or restart when an update is ready. macOS builds use ad-hoc signing and receive updates through manual downloads from GitHub Releases.
 
-Use Node.js 22.12+ and a stable Rust toolchain. You may need the OpenSSL development package and `pkg-config` on Linux.
+Use Node.js 24+ and [rustup](https://rustup.rs). The Rust version is pinned in `rust-toolchain.toml`, and rustup installs it on the first build. You may need the OpenSSL development package and `pkg-config` on Linux.
 
 ```sh
 npm ci
 npm start
 ```
+
+Run `npm test` to check types and run the JavaScript tests, and `cargo test --manifest-path core/Cargo.toml` to test the mail engine.
 
 Open **Settings → Accounts → Add account** to connect a mailbox. The sample workspace is available before you connect your first account. Use **Settings → Appearance** for light, dark, or system colors, and press **?** to open the keyboard shortcut guide. Close the window to leave it running in the tray. Choose **Quit** in the tray menu to stop background mail checks and reminders.
 
@@ -112,6 +114,16 @@ The desktop editor opens in its own window and saves rich text as part of a draf
 
 **Send** saves messages and attachments in the SQLite outbox before submission. While the app is running, including in the tray, it retries connection failures and transient SMTP rejections. Quit and reopen to resume the queue. Open **Outbox** to retry or cancel a message. Interrupted SMTP submissions whose delivery cannot be verified require confirmation before retrying.
 
+Replies open in the rich text editor and keep the original message’s formatting, links, and tables. They go to the message’s **Reply-To** address when it has one. If another message is open in the composer, it is saved as a draft first. Drafts save automatically as you type. Drag files onto the composer or paste them to attach them.
+
+## Organize mail
+
+Right-click a message for **Mark as spam**, **Not spam**, **Move to folder…**, and more. Ctrl-click or Shift-click messages, or use their checkboxes, to act on several at once.
+
+Right-click **Spam** or **Trash** and choose **Empty** to permanently delete everything in that folder on the mail server. In those folders, **Delete** removes the selected messages permanently. Both ask for confirmation.
+
+If a server rejects your password, background sign-ins pause for increasing periods so repeated attempts don’t lock the mailbox. Update the password or choose **Sync mail** to try again right away.
+
 ## Calendar invitations
 
 Create an event **On this device**, enter guest email addresses, and choose **Save and invite**. Updates and cancellations for that meeting queue iCalendar email messages in the Outbox. Open an incoming invitation to accept, mark tentative, or decline. The app records your decision locally and queues a reply. Open guest replies or cancellations to apply them to the event. [iCalendar scheduling](https://www.rfc-editor.org/rfc/rfc5546.html) · [Scheduling over email](https://www.rfc-editor.org/rfc/rfc6047.html)
@@ -120,6 +132,6 @@ Email invitations operate on locally stored events and whole series. CalDAV even
 
 ## Compatibility
 
-Mail supports multiple accounts, cached reading and search, per-folder sync, unread and starred flags, local drafts, replies and forwards, attachments, and archive and trash actions. Initial sync downloads up to 100 messages per folder, with **Load older** extending the local view to 500. Calendar provides a month view, daily agenda, recurring events, and local reminders. Server-backed organizer edits use ETags to detect concurrent changes.
+Mail supports multiple accounts, cached reading and search, per-folder sync, unread and starred flags, local drafts, replies and forwards, attachments, bulk actions, and archive, spam, move, and trash actions. Initial sync downloads up to 100 messages per folder, with **Load older** extending the local view to 500. Calendar provides a month view, daily agenda, recurring events, and local reminders. Server-backed organizer edits use ETags to detect concurrent changes.
 
 The desktop package was verified on Linux. Gmail OAuth was verified by listing folders in a real mailbox.

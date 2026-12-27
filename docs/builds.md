@@ -10,7 +10,7 @@ See the [download table](../README.md#run) for the Linux x86-64 AppImage, Window
 | macOS | Unpacked application bundle | `npm run package:release` |
 | Linux, Windows, or macOS | Unpacked build for development | `npm run package` |
 
-Run `npm ci` first. Use Node.js 22.12+ and stable Rust. Run these commands on the target operating system and architecture so Cargo builds the matching mail engine. Build outputs go to `release/`. Each build command advances the local patch version.
+Run `npm ci` first. Use Node.js 24+ and rustup, which installs the Rust version pinned in `rust-toolchain.toml`. Run these commands on the target operating system and architecture so Cargo builds the matching mail engine. Build outputs go to `release/`. Each build command advances the local patch version.
 
 For a public build with Gmail sign-in, set `HAJJAJ_GMAIL_BROKER_URL` to your broker’s HTTPS address before packaging. The package carries the address, and the Google OAuth registration stays on the server. [Gmail broker setup](../README.md#public-builds-with-hosted-gmail-sign-in)
 
@@ -39,9 +39,9 @@ Build on a Mac with the Xcode command-line tools installed. `npm run package:rel
 
 ## GitHub Actions
 
-The **Desktop builds** workflow runs when code is pushed to `main`. You can also run it from the **Actions** tab. It builds the AppImage on Linux, the installer on Windows, and both disk images on macOS. The Apple Silicon disk image is cross-compiled with Xcode on an Intel Mac runner. Preview downloads are available in the run's **Artifacts** section for seven days. Extract the downloaded artifact and make the AppImage executable before launching it.
+The **Desktop builds** workflow runs when code is pushed to `main` and for pull requests. It checks types, formatting, and lints, and runs the tests. You can also run it from the **Actions** tab. It builds the AppImage on Linux, the installer on Windows, and both disk images on macOS. The Apple Silicon disk image is cross-compiled with Xcode on an Intel Mac runner. Preview downloads are available in the run's **Artifacts** section for seven days. Extract the downloaded artifact and make the AppImage executable before launching it.
 
-For a public release, commit matching versions in the npm and Rust manifests and their lockfiles. Then push a matching version tag such as `v0.5.45`. The workflow builds that exact version, uploads the four packages to a draft, and publishes after it checks the uploaded sizes and SHA-256 digests. It also verifies that both desktop updater assets match the rules used by Hajjaj Mail.
+For a public release, commit matching versions in the npm and Rust manifests and their lockfiles. Then push a matching version tag such as `v0.5.46`. The workflow builds that exact version, uploads the four packages to a draft, and publishes after it checks the uploaded sizes and SHA-256 digests. It also verifies that both desktop updater assets match the rules used by Hajjaj Mail.
 
 CI previews have unique versions that include the run number and attempt. Production installers get their version from the tag. The workflow uses the HTTPS Gmail broker address and keeps OAuth registration credentials on the server. macOS CI packages use ad-hoc signing.
 

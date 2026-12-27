@@ -12,7 +12,7 @@ function sameConnection(previous, next) {
   );
 }
 
-function createInboxWatchers({ executable, authenticate, onChange }) {
+function createInboxWatchers({ executable, authenticate, onChange, onRejected }) {
   const watchers = new Map();
 
   function stop(watcher) {
@@ -48,6 +48,8 @@ function createInboxWatchers({ executable, authenticate, onChange }) {
         if (!current()) return;
         if (event === "unsupported") {
           unsupported = true;
+        } else if (event === "sign-in-rejected") {
+          onRejected(id);
         } else if (event === "listening") {
           clearTimeout(watchdog);
           watchdog = setTimeout(() => {

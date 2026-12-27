@@ -1,4 +1,5 @@
 mod dav;
+mod folder;
 mod mail;
 mod outbox;
 mod unsubscribe;
@@ -45,11 +46,11 @@ fn run(input: &Value) -> Result<Value> {
         return mail::send(account, password, &input["draft"]);
     }
     if command == "folders" {
-        return mail::folders(
-            account,
-            password,
-            input["checkStatus"].as_bool().unwrap_or(false),
-        );
+        let check_status = input["checkStatus"].as_bool().unwrap_or(false);
+        return mail::block_on(async {
+            let mut connection = mail::session(account, password).await?;
+            mail::folders(&mut connection, check_status).await
+        });
     }
     let mut db = Connection::open(required(input, "db")?)?;
     db.busy_timeout(std::time::Duration::from_secs(5))?;
@@ -68,7 +69,7 @@ fn run(input: &Value) -> Result<Value> {
             let data: String = db.query_row(
                 "SELECT COALESCE(json_extract(data, '$.inlineImages'), '{}')
                    FROM messages WHERE account=?1 AND folder=?2 AND uid=?3 AND json_extract(data, '$.id')=?4",
-                params![id, folder, input["uid"].as_u64(), required(input, "messageId")?],
+                params![id, folder, input["uid"].as_i64(), required(input, "messageId")?],
                 |row| row.get(0),
             ).context("This message is no longer cached")?;
             Ok(serde_json::from_str(&data)?)
@@ -81,14 +82,12 @@ fn run(input: &Value) -> Result<Value> {
             Ok(Value::Null)
         }
         "sync" => {
-            flush_flags(&db, account, password, id, folder)?;
-            let (validity, live_uids, messages) = mail::sync(
-                account,
-                password,
-                folder,
-                &db,
-                input["limit"].as_u64().unwrap_or(100).clamp(100, 500) as usize,
-            )?;
+            let limit = input["limit"].as_u64().unwrap_or(100).clamp(100, 500) as usize;
+            let (validity, live_uids, messages) = mail::block_on(async {
+                let mut connection = mail::session(account, password).await?;
+                flush_flags(&db, &mut connection, id, folder).await?;
+                mail::sync(&mut connection, account, folder, &db, limit).await
+            })?;
             let transaction = db.transaction()?;
             transaction.execute(
                 "DELETE FROM messages WHERE account=?1 AND folder=?2 AND validity<>?3",
@@ -115,7 +114,7 @@ fn run(input: &Value) -> Result<Value> {
                     params![
                         id,
                         folder,
-                        message["uid"].as_u64(),
+                        message["uid"].as_i64(),
                         validity,
                         message.to_string()
                     ],
@@ -124,31 +123,49 @@ fn run(input: &Value) -> Result<Value> {
             transaction.commit()?;
             cache(&db, id, folder)
         }
-        "flag"
-        | "move"
-        | "attachment"
-        | "message_source"
-        | "unsubscribe_headers"
-        | "unsubscribe" => {
-            let uid = input["uid"]
-                .as_u64()
-                .and_then(|n| u32::try_from(n).ok())
-                .filter(|n| *n > 0)
-                .context("Invalid message ID")?;
-            let validity = db
-                .query_row(
-                    "SELECT validity FROM messages WHERE account=?1 AND folder=?2 AND uid=?3",
-                    params![id, folder, uid],
-                    |row| row.get::<_, u32>(0),
-                )
-                .context("Sync this folder before editing the message")?;
-            if command == "flag" {
-                let flag = required(input, "flag")?;
-                if !matches!(flag, "read" | "starred") {
-                    bail!("Unsupported mail flag");
-                }
-                let enabled = input["enabled"].as_bool().context("Invalid flag value")?;
-                let transaction = db.transaction()?;
+        "mark_all_read" => {
+            mail::block_on(async {
+                let mut connection = mail::session(account, password).await?;
+                mail::mark_all_read(&mut connection, folder).await
+            })?;
+            let transaction = db.transaction()?;
+            transaction.execute(
+                "DELETE FROM pending_flags WHERE account=?1 AND folder=?2 AND flag='read'",
+                params![id, folder],
+            )?;
+            transaction.execute(
+                "UPDATE messages SET data=json_set(data, '$.read', json('true')) WHERE account=?1 AND folder=?2",
+                params![id, folder],
+            )?;
+            transaction.commit()?;
+            Ok(Value::Null)
+        }
+        "empty" => {
+            let deleted = mail::block_on(async {
+                let mut connection = mail::session(account, password).await?;
+                mail::delete_forever(&mut connection, folder, None).await
+            })?;
+            forget(&mut db, id, folder, deleted.iter().copied())?;
+            Ok(json!({ "deleted": deleted.len() }))
+        }
+        "delete" => {
+            let (uids, validity) = cached_uids(&db, id, folder, input)?;
+            mail::block_on(async {
+                let mut connection = mail::session(account, password).await?;
+                mail::delete_forever(&mut connection, folder, Some((&uids, validity))).await
+            })?;
+            forget(&mut db, id, folder, uids)?;
+            Ok(Value::Null)
+        }
+        "flag" => {
+            let (uids, validity) = cached_uids(&db, id, folder, input)?;
+            let flag = required(input, "flag")?;
+            if !matches!(flag, "read" | "starred") {
+                bail!("Unsupported mail flag");
+            }
+            let enabled = input["enabled"].as_bool().context("Invalid flag value")?;
+            let transaction = db.transaction()?;
+            for uid in uids {
                 transaction.execute(
                     "INSERT OR REPLACE INTO pending_flags VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                     params![id, folder, uid, validity, flag, enabled],
@@ -157,13 +174,32 @@ fn run(input: &Value) -> Result<Value> {
                     "UPDATE messages SET data=json_set(data, ?4, json(?5)) WHERE account=?1 AND folder=?2 AND uid=?3",
                     params![id, folder, uid, format!("$.{flag}"), enabled.to_string()],
                 )?;
-                transaction.commit()?;
-                let queued = flush_flags(&db, account, password, id, folder).is_err();
-                return Ok(json!({"queued":queued}));
             }
-            let result =
-                mail::message_action(command, account, password, folder, uid, validity, input)?;
-            if command == "unsubscribe_headers" {
+            transaction.commit()?;
+            if input["offline"] == true {
+                return Ok(json!({ "queued": true }));
+            }
+            let outcome = mail::block_on(async {
+                let mut connection = mail::session(account, password).await?;
+                flush_flags(&db, &mut connection, id, folder).await
+            });
+            Ok(json!({
+                "queued": outcome.is_err(),
+                "code": outcome.as_ref().err().and_then(error_code),
+            }))
+        }
+        "move" | "attachment" | "message_source" | "unsubscribe_headers" | "unsubscribe" => {
+            let (uids, validity) = cached_uids(&db, id, folder, input)?;
+            let result = mail::block_on(async {
+                let mut connection = mail::session(account, password).await?;
+                mail::message_action(&mut connection, command, folder, &uids, validity, input).await
+            })?;
+            let uid = uids[0];
+            if command == "unsubscribe" {
+                unsubscribe::submit(required(input, "unsubscribeUrl")?)?;
+            } else if command == "move" {
+                forget(&mut db, id, folder, uids)?;
+            } else if command == "unsubscribe_headers" {
                 db.execute(
                     "UPDATE messages SET data=json_set(data, '$.unsubscribe', json(?4))
                      WHERE account=?1 AND folder=?2 AND uid=?3 AND validity=?5",
@@ -184,7 +220,7 @@ fn run(input: &Value) -> Result<Value> {
                         result["files"].to_string(),
                         result["calendar"].as_str(),
                         result["html"].as_str(),
-                        result["bodyVersion"].as_u64(),
+                        result["bodyVersion"].as_i64(),
                         result["inlineImages"].to_string(),
                         result["unsubscribe"].to_string(),
                         validity
@@ -197,17 +233,73 @@ fn run(input: &Value) -> Result<Value> {
     }
 }
 
-fn flush_flags(
+fn error_code(error: &anyhow::Error) -> Option<&'static str> {
+    error
+        .chain()
+        .any(|cause| cause.is::<mail::SignInRejected>())
+        .then_some("sign-in-rejected")
+}
+
+/// Reads one `uid` or a list of `uids` and checks them against the synced folder.
+fn cached_uids(db: &Connection, id: &str, folder: &str, input: &Value) -> Result<(Vec<u32>, u32)> {
+    let uids = match input["uids"].as_array() {
+        Some(values) => values.iter().map(Value::as_u64).collect::<Vec<_>>(),
+        None => vec![input["uid"].as_u64()],
+    }
+    .into_iter()
+    .map(|uid| {
+        uid.and_then(|uid| u32::try_from(uid).ok())
+            .filter(|uid| *uid > 0)
+    })
+    .collect::<Option<Vec<_>>>()
+    .filter(|uids| !uids.is_empty())
+    .context("Invalid message ID")?;
+    let mut generation = None;
+    for uid in &uids {
+        let validity = db
+            .query_row(
+                "SELECT validity FROM messages WHERE account=?1 AND folder=?2 AND uid=?3",
+                params![id, folder, uid],
+                |row| row.get::<_, u32>(0),
+            )
+            .context("Sync this folder before editing the message")?;
+        if *generation.get_or_insert(validity) != validity {
+            bail!("The mailbox changed. Sync it before trying again.");
+        }
+    }
+    Ok((uids, generation.context("Invalid message ID")?))
+}
+
+/// Drops messages from the offline cache once the server no longer has them in this folder.
+fn forget(
+    db: &mut Connection,
+    id: &str,
+    folder: &str,
+    uids: impl IntoIterator<Item = u32>,
+) -> Result<()> {
+    let transaction = db.transaction()?;
+    for uid in uids {
+        for table in ["messages", "pending_flags"] {
+            transaction.execute(
+                &format!("DELETE FROM {table} WHERE account=?1 AND folder=?2 AND uid=?3"),
+                params![id, folder, uid],
+            )?;
+        }
+    }
+    transaction.commit()?;
+    Ok(())
+}
+
+async fn flush_flags(
     db: &Connection,
-    account: &Value,
-    password: &str,
+    connection: &mut mail::Connection,
     id: &str,
     folder: &str,
 ) -> Result<()> {
-    let mut statement = db.prepare(
-        "SELECT uid, validity, flag, enabled FROM pending_flags WHERE account=?1 AND folder=?2",
-    )?;
-    let pending = statement
+    let pending = db
+        .prepare(
+            "SELECT uid, validity, flag, enabled FROM pending_flags WHERE account=?1 AND folder=?2",
+        )?
         .query_map(params![id, folder], |row| {
             Ok((
                 row.get::<_, u32>(0)?,
@@ -220,18 +312,18 @@ fn flush_flags(
     if pending.is_empty() {
         return Ok(());
     }
-    let mut connection = mail::session(account, password)?;
     let validity = connection
-        .select(folder)?
+        .select(folder)
+        .await?
         .uid_validity
         .context("Server did not send UIDVALIDITY")?;
     for (uid, cached_validity, flag, enabled) in pending {
         if validity == cached_validity {
-            mail::store_flag(&mut connection, uid, &flag, enabled)?;
+            mail::store_flag(connection, uid, &flag, enabled).await?;
         }
         db.execute(
             "DELETE FROM pending_flags WHERE account=?1 AND folder=?2 AND uid=?3 AND validity=?4 AND flag=?5",
-            params![id,folder,uid,cached_validity,flag],
+            params![id, folder, uid, cached_validity, flag],
         )?;
     }
     Ok(())
@@ -249,11 +341,16 @@ fn watch_inbox() -> Result<()> {
         std::process::exit(0);
     });
     let mut output = io::stdout().lock();
-    mail::watch_inbox(account, password, |event| {
+    let mut emit = |event: &str| -> Result<()> {
         writeln!(output, "{event}")?;
         output.flush()?;
         Ok(())
-    })
+    };
+    let result = mail::block_on(mail::watch_inbox(account, password, &mut emit));
+    if let Some(code) = result.as_ref().err().and_then(error_code) {
+        emit(code)?;
+    }
+    result
 }
 
 fn main() {
@@ -270,7 +367,9 @@ fn main() {
     })();
     let output = match result {
         Ok(data) => json!({ "ok": true, "data": data }),
-        Err(error) => json!({ "ok": false, "error": format!("{error:#}") }),
+        Err(error) => json!({
+            "ok": false, "error": format!("{error:#}"), "code": error_code(&error),
+        }),
     };
     println!("{output}");
 }

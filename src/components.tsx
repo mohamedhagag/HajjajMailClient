@@ -37,6 +37,7 @@ import {
   Send,
   Settings,
   Star,
+  OctagonAlert,
   Trash2,
   X,
 } from "lucide-react";
@@ -75,6 +76,7 @@ export const folderIcons = {
   Drafts: PencilLine,
   Outbox: Send,
   Archive,
+  Spam: OctagonAlert,
   Trash: Trash2,
 };
 export const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
@@ -91,7 +93,12 @@ export const shortcuts = [
   ["S", "Toggle star"],
   ["U", "Toggle unread"],
   ["E", "Archive message"],
-  ["Delete", "Move to trash"],
+  ["Delete", "Move to trash, or delete permanently in Trash and Spam"],
+  ["!", "Mark as spam or not spam"],
+  ["V", "Move to a folder"],
+  ["X", "Select message"],
+  [`${mod} A`, "Select all messages"],
+  [`${mod} click / Shift click`, "Select several messages"],
   ["Esc", "Close dialog or return to inbox"],
   [`${mod} W`, "Close window to tray"],
   [`${mod} Q`, "Quit app"],
@@ -271,7 +278,7 @@ export function Composer({
     [draft.accountId, draft.omitSignature, accounts],
   );
   async function addFiles(list: FileList | null) {
-    if (!list) return;
+    if (!list?.length) return;
     let size = draft.files.reduce(
       (sum, file) => sum + file.data.length * 0.75,
       0,
@@ -295,9 +302,28 @@ export function Composer({
     setDraft({ ...draft, files: next });
     if (files.current) files.current.value = "";
   }
+  const attach = (list: FileList | null) =>
+    void addFiles(list).catch(() => setError("Could not read the attachment."));
   const form = (
     <form
       className="composer"
+      onDragOverCapture={(event) => {
+        if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+      }}
+      onDropCapture={(event) => {
+        if (!event.dataTransfer.files.length) return;
+        event.preventDefault();
+        event.stopPropagation();
+        attach(event.dataTransfer.files);
+      }}
+      onPasteCapture={(event) => {
+        // Copied rich text can include a picture of itself, so only take pure files.
+        const { files: pasted, types } = event.clipboardData;
+        if (!pasted.length || types.includes("text/html") || types.includes("text/plain")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        attach(pasted);
+      }}
       onKeyDownCapture={(event) => {
         if (
           event.key !== "Enter" ||
@@ -453,9 +479,7 @@ export function Composer({
           multiple
           hidden
           onChange={(e) => {
-            void addFiles(e.target.files).catch(() =>
-              setError("Could not read the attachment."),
-            );
+            attach(e.target.files);
           }}
         />
         <button className="quiet" type="button" onClick={save}>

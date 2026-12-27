@@ -1,11 +1,12 @@
-use crate::required;
+use crate::{folder, required};
 use anyhow::{Context, Result, bail};
-use base64::{Engine, engine::general_purpose::STANDARD};
-use imap::{
+use async_imap::{
     Authenticator, Client, Session,
-    extensions::idle::WaitOutcome,
-    types::{Flag, NameAttribute, StatusAttribute, UnsolicitedResponse},
+    extensions::idle::IdleResponse,
+    types::{Fetch, Flag, Mailbox as Selected},
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
+use futures_util::TryStreamExt;
 use lettre::{
     Message,
     message::{Attachment, Mailbox, MultiPart, SinglePart, header::ContentType},
@@ -15,41 +16,138 @@ use lettre::{
         extension::ClientId,
     },
 };
-use mail_parser::{MessageParser, MimeHeaders};
-use native_tls::{TlsConnector, TlsStream};
+use mail_parser::{AddressList, MessageParser, PartKind};
 use serde_json::{Value, json};
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
-    net::{TcpStream, ToSocketAddrs},
+    fmt,
+    future::Future,
+    pin::Pin,
     time::Duration,
 };
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    net::TcpStream,
+};
+use tokio_io_timeout::TimeoutStream;
 
-pub fn session(account: &Value, password: &str) -> Result<Session<TlsStream<TcpStream>>> {
-    let host = required(account, "imapHost")?;
-    let port = port(account, "imapPort")?;
-    let mut socket = None;
-    for address in (host, port).to_socket_addrs()? {
-        if let Ok(stream) = TcpStream::connect_timeout(&address, Duration::from_secs(8)) {
-            socket = Some(stream);
-            break;
+pub trait Transport: AsyncRead + AsyncWrite + fmt::Debug + Send + Unpin {}
+impl<T: AsyncRead + AsyncWrite + fmt::Debug + Send + Unpin> Transport for T {}
+
+type Stream = Pin<Box<TimeoutStream<Box<dyn Transport>>>>;
+pub type Connection = Session<Stream>;
+
+const NETWORK_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// The server refused the account's credentials, so retrying them soon is pointless.
+#[derive(Debug)]
+pub struct SignInRejected(String);
+impl fmt::Display for SignInRejected {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "IMAP sign-in was rejected: {}", self.0)
+    }
+}
+impl std::error::Error for SignInRejected {}
+
+pub fn block_on<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(work)
+}
+
+fn boxed(transport: impl Transport + 'static) -> Stream {
+    Box::pin(TimeoutStream::new(Box::new(transport) as Box<dyn Transport>))
+}
+
+/// Only the outermost stream carries timeouts. IDLE has to be able to lift them.
+fn with_timeouts(transport: impl Transport + 'static) -> Stream {
+    let mut stream = boxed(transport);
+    stream
+        .as_mut()
+        .set_read_timeout_pinned(Some(NETWORK_TIMEOUT));
+    stream
+        .as_mut()
+        .set_write_timeout_pinned(Some(NETWORK_TIMEOUT));
+    stream
+}
+
+fn sign_in_error(error: async_imap::error::Error) -> anyhow::Error {
+    use async_imap::error::Error;
+    if let Error::No(reason) | Error::Bad(reason) = &error {
+        let detail = reason.to_lowercase();
+        let temporary = [
+            "unavailable",
+            "inuse",
+            "in use",
+            "limit",
+            "too many",
+            "try again",
+            "temporar",
+            "serverbug",
+            "internal error",
+        ]
+        .iter()
+        .any(|hint| detail.contains(hint));
+        if !temporary {
+            return SignInRejected(reason.clone()).into();
         }
     }
-    let socket = socket.context("Could not connect to the IMAP server")?;
-    socket.set_read_timeout(Some(Duration::from_secs(15)))?;
-    socket.set_write_timeout(Some(Duration::from_secs(15)))?;
-    let tls = TlsConnector::new()?;
-    let client = if account["imapMode"] == "starttls" {
-        let mut plain = Client::new(socket);
-        plain.read_greeting()?;
-        plain.secure(host, &tls).context("IMAP STARTTLS failed")?
+    anyhow::Error::from(error).context("IMAP sign-in failed")
+}
+
+async fn connect(host: &str, port: u16) -> Result<TcpStream> {
+    for address in tokio::net::lookup_host((host, port)).await? {
+        if let Ok(Ok(stream)) =
+            tokio::time::timeout(Duration::from_secs(8), TcpStream::connect(address)).await
+        {
+            return Ok(stream);
+        }
+    }
+    bail!("Could not connect to the IMAP server")
+}
+
+async fn greeting(client: &mut Client<Stream>) -> Result<()> {
+    client
+        .read_response()
+        .await?
+        .context("The IMAP server closed the connection")?;
+    Ok(())
+}
+
+pub async fn session(account: &Value, password: &str) -> Result<Connection> {
+    let host = required(account, "imapHost")?;
+    let socket = connect(host, port(account, "imapPort")?).await?;
+    let tls = tokio_native_tls::TlsConnector::from(native_tls::TlsConnector::new()?);
+    let starttls = account["imapMode"] == "starttls";
+    let transport = if starttls {
+        let mut plain = Client::new(boxed(socket));
+        tokio::time::timeout(NETWORK_TIMEOUT, async {
+            greeting(&mut plain).await?;
+            plain
+                .run_command_and_check_ok("STARTTLS", None)
+                .await
+                .context("IMAP STARTTLS failed")
+        })
+        .await
+        .context("IMAP STARTTLS timed out")??;
+        plain.into_inner()
     } else {
-        let stream = tls
-            .connect(host, socket)
-            .context("IMAP TLS connection failed")?;
-        let mut client = Client::new(stream);
-        client.read_greeting()?;
-        client
+        boxed(socket)
     };
+    let secured = tokio::time::timeout(NETWORK_TIMEOUT, tls.connect(host, transport))
+        .await
+        .context("IMAP TLS connection timed out")?
+        .context("IMAP TLS connection failed")?;
+    let mut client = Client::new(with_timeouts(secured));
+    if !starttls {
+        greeting(&mut client).await?;
+    }
+    sign_in(client, account, password).await
+}
+
+async fn sign_in(client: Client<Stream>, account: &Value, password: &str) -> Result<Connection> {
     let username = required(account, "username")?;
     if account["provider"]
         .as_str()
@@ -58,57 +156,56 @@ pub fn session(account: &Value, password: &str) -> Result<Session<TlsStream<TcpS
         struct Xoauth2(String);
         impl Authenticator for Xoauth2 {
             type Response = String;
-            fn process(&self, challenge: &[u8]) -> String {
-                if challenge.is_empty() {
-                    self.0.clone()
-                } else {
-                    String::new()
-                }
+            fn process(&mut self, _: &[u8]) -> String {
+                // A second challenge carries the error details and expects an empty reply.
+                std::mem::take(&mut self.0)
             }
         }
         let sasl = Xoauth2(format!("user={username}\x01auth=Bearer {password}\x01\x01"));
-        client
-            .authenticate("XOAUTH2", &sasl)
-            .map_err(|(error, _)| error)
-            .context("IMAP OAuth sign-in failed")
+        client.authenticate("XOAUTH2", sasl).await
     } else {
-        client
-            .login(username, password)
-            .map_err(|(error, _)| error)
-            .context("IMAP sign-in failed")
+        client.login(username, password).await
     }
+    .map_err(|(error, _)| sign_in_error(error))
 }
 
-pub fn watch_inbox(
+pub async fn watch_inbox(
     account: &Value,
     password: &str,
     mut event: impl FnMut(&str) -> Result<()>,
 ) -> Result<()> {
-    let mut connection = session(account, password)?;
-    if !connection.capabilities()?.has_str("IDLE") {
+    let mut connection = session(account, password).await?;
+    if !connection.capabilities().await?.has_str("IDLE") {
         event("unsupported")?;
         return Ok(());
     }
-    connection.examine("INBOX")?;
+    connection.examine("INBOX").await?;
     loop {
-        let idle = connection.idle()?;
+        let mut idle = connection.idle();
+        idle.init().await?;
+        // IDLE is silent until something happens, so the wait below sets the limit.
+        idle.as_mut().as_mut().set_read_timeout_pinned(None);
         event("listening")?;
-        if idle.wait_with_timeout(Duration::from_secs(27 * 60))? == WaitOutcome::MailboxChanged {
+        let response = idle
+            .wait_with_timeout(Duration::from_secs(27 * 60))
+            .0
+            .await?;
+        idle.as_mut()
+            .as_mut()
+            .set_read_timeout_pinned(Some(NETWORK_TIMEOUT));
+        connection = idle.done().await?;
+        if matches!(response, IdleResponse::NewData(_)) {
             event("changed")?;
         }
     }
 }
 
 fn calendar_part(message: &mail_parser::Message<'_>) -> Option<String> {
-    message.parts.iter().find_map(|part| {
-        let content = part.content_type()?;
-        if content.ctype() != "text"
-            || content.subtype() != Some("calendar")
-            || part.contents().len() > 131_072
-        {
+    message.parts().find_map(|part| {
+        if !part.is_content_type("text", "calendar") || part.decoded_len() > 131_072 {
             return None;
         }
-        part.text_contents().map(str::to_owned)
+        part.text().map(|text| text.into_owned())
     })
 }
 
@@ -120,41 +217,25 @@ fn port(account: &Value, key: &str) -> Result<u16> {
         .with_context(|| format!("Invalid {key}"))
 }
 
-pub fn folders(account: &Value, password: &str, check_status: bool) -> Result<Value> {
-    let mut connection = session(account, password)?;
-    let folders = connection.list(None, Some("*"))?;
+pub async fn folders(connection: &mut Connection, check_status: bool) -> Result<Value> {
     let mut result = Vec::new();
-    for folder in folders.iter() {
-        let name = folder.name();
-        let attributes = folder
-            .attributes()
-            .iter()
-            .map(|attribute| match attribute {
-                NameAttribute::Custom(value) => value.to_string(),
-                system => format!("{system:?}"),
-            })
-            .collect::<Vec<_>>();
-        let selectable = !attributes.iter().any(|value| {
+    for listed in list(connection).await? {
+        let selectable = !listed.attributes.iter().any(|value| {
             let flag = value.trim_start_matches('\\');
             flag.eq_ignore_ascii_case("noselect") || flag.eq_ignore_ascii_case("nonexistent")
         });
-        let mut entry = json!({ "name": name, "attributes": attributes });
+        let name = listed.name;
+        let mut entry = json!({
+            "name": name, "label": folder::decode(&name),
+            "delimiter": listed.delimiter, "attributes": listed.attributes,
+        });
         if check_status && selectable && !name.eq_ignore_ascii_case("INBOX") {
-            // imap 2.x delivers solicited STATUS data via unsolicited_responses.
-            match connection.status(name, "(MESSAGES UIDNEXT UIDVALIDITY UNSEEN)") {
-                Ok(_) => {
-                    for response in connection.unsolicited_responses.try_iter() {
-                        if let UnsolicitedResponse::Status {
-                            mailbox,
-                            attributes,
-                        } = response
-                            && mailbox == name
-                        {
-                            entry["syncState"] = json!(folder_sync_state(&attributes));
-                        }
-                    }
-                }
-                Err(imap::Error::No(_) | imap::Error::Bad(_)) => {}
+            match connection
+                .status(&name, "(MESSAGES UIDNEXT UIDVALIDITY UNSEEN)")
+                .await
+            {
+                Ok(status) => entry["syncState"] = json!(folder_sync_state(&status)),
+                Err(async_imap::error::Error::No(_) | async_imap::error::Error::Bad(_)) => {}
                 Err(error) => return Err(error.into()),
             }
         }
@@ -163,36 +244,123 @@ pub fn folders(account: &Value, password: &str, check_status: bool) -> Result<Va
     Ok(json!(result))
 }
 
-fn folder_sync_state(attributes: &[StatusAttribute]) -> Option<[u32; 4]> {
-    let mut state = [None; 4];
-    for attribute in attributes {
-        match *attribute {
-            StatusAttribute::Messages(count) => state[0] = Some(count),
-            StatusAttribute::UidNext(next) => state[1] = Some(next),
-            StatusAttribute::UidValidity(validity) => state[2] = Some(validity),
-            StatusAttribute::Unseen(unread) => state[3] = Some(unread),
-            _ => {}
+struct Listed {
+    name: String,
+    delimiter: Option<String>,
+    attributes: Vec<String>,
+}
+
+async fn list(connection: &mut Connection) -> Result<Vec<Listed>> {
+    let names: Vec<_> = connection
+        .list(None, Some("*"))
+        .await?
+        .try_collect()
+        .await?;
+    Ok(names
+        .iter()
+        .map(|entry| Listed {
+            name: entry.name().to_owned(),
+            delimiter: entry.delimiter().map(str::to_owned),
+            attributes: entry.attributes().iter().map(folder::attribute).collect(),
+        })
+        .collect())
+}
+
+fn folder_sync_state(status: &Selected) -> Option<[u32; 4]> {
+    Some([
+        status.exists,
+        status.uid_next?,
+        status.uid_validity?,
+        status.unseen?,
+    ])
+}
+
+async fn fetch(connection: &mut Connection, set: &str, query: &str) -> Result<Vec<Fetch>> {
+    Ok(connection
+        .uid_fetch(set, query)
+        .await?
+        .try_collect()
+        .await?)
+}
+
+async fn store(connection: &mut Connection, set: &str, change: &str) -> Result<()> {
+    let _: Vec<Fetch> = connection
+        .uid_store(set, change)
+        .await?
+        .try_collect()
+        .await?;
+    Ok(())
+}
+
+async fn expunge(connection: &mut Connection, set: &str) -> Result<()> {
+    let _: Vec<u32> = connection.uid_expunge(set).await?.try_collect().await?;
+    Ok(())
+}
+
+/// Permanently deletes messages from a spam or trash folder. `None` empties the folder of
+/// everything present when the command starts, so mail arriving meanwhile is kept.
+pub async fn delete_forever(
+    connection: &mut Connection,
+    name: &str,
+    selection: Option<(&[u32], u32)>,
+) -> Result<HashSet<u32>> {
+    let disposable = list(connection).await?.iter().any(|entry| {
+        entry.name == name
+            && folder::is_disposable(name, entry.delimiter.as_deref(), &entry.attributes)
+    });
+    if !disposable {
+        bail!("Messages can only be deleted permanently from a Spam or Trash folder.");
+    }
+    let uidplus = connection.capabilities().await?.has_str("UIDPLUS");
+    let mailbox = connection.select(name).await?;
+    let uids = match selection {
+        Some((uids, validity)) => {
+            if mailbox.uid_validity != Some(validity) {
+                bail!("The mailbox changed. Sync it before trying again.");
+            }
+            if !uidplus {
+                bail!("This server can only empty the whole folder.");
+            }
+            uids.iter().copied().collect()
+        }
+        None => connection.uid_search("ALL").await?,
+    };
+    for set in folder::uid_sets(uids.iter().copied()) {
+        store(connection, &set, "+FLAGS.SILENT (\\Deleted)").await?;
+        if uidplus {
+            expunge(connection, &set).await?;
         }
     }
-    Some([state[0]?, state[1]?, state[2]?, state[3]?])
+    if !uidplus && !uids.is_empty() {
+        let _: Vec<u32> = connection.expunge().await?.try_collect().await?;
+    }
+    Ok(uids)
+}
+
+pub async fn mark_all_read(connection: &mut Connection, name: &str) -> Result<()> {
+    connection.select(name).await?;
+    let unseen = connection.uid_search("UNSEEN").await?;
+    for set in folder::uid_sets(unseen) {
+        store(connection, &set, "+FLAGS.SILENT (\\Seen)").await?;
+    }
+    Ok(())
 }
 
 const PREVIEW_LIMIT: usize = 98_304;
 const BODY_CACHE_VERSION: u8 = 1;
 
-pub fn sync(
+pub async fn sync(
+    connection: &mut Connection,
     account: &Value,
-    password: &str,
     folder: &str,
     db: &rusqlite::Connection,
     limit: usize,
 ) -> Result<(u32, HashSet<u32>, Vec<Value>)> {
-    let mut connection = session(account, password)?;
-    let mailbox = connection.examine(folder)?;
+    let mailbox = connection.examine(folder).await?;
     let validity = mailbox
         .uid_validity
         .context("Server did not send UIDVALIDITY")?;
-    let uids = connection.uid_search("ALL")?;
+    let uids = connection.uid_search("ALL").await?;
     let mut ordered: Vec<_> = uids.iter().copied().collect();
     ordered.sort_unstable_by(|a, b| b.cmp(a));
     let mut statement =
@@ -215,14 +383,14 @@ pub fn sync(
             .map(u32::to_string)
             .collect::<Vec<_>>()
             .join(",");
-        for item in connection.uid_fetch(set, "(UID FLAGS RFC822.SIZE)")?.iter() {
+        for item in fetch(connection, &set, "(UID FLAGS RFC822.SIZE)").await? {
             let Some(uid) = item.uid else { continue };
             if let Some(mut message) = cached
                 .remove(&uid)
                 .filter(|message| message.get("html").is_some())
             {
-                let seen = item.flags().contains(&Flag::Seen);
-                let starred = item.flags().contains(&Flag::Flagged);
+                let seen = item.flags().any(|flag| flag == Flag::Seen);
+                let starred = item.flags().any(|flag| flag == Flag::Flagged);
                 let upgrade = message["bodyVersion"] != BODY_CACHE_VERSION;
                 if upgrade {
                     message["bodyVersion"] = json!(BODY_CACHE_VERSION);
@@ -248,13 +416,8 @@ pub fn sync(
             .map(u32::to_string)
             .collect::<Vec<_>>()
             .join(",");
-        for item in connection
-            .uid_fetch(
-                set,
-                format!("(UID FLAGS RFC822.SIZE BODY.PEEK[]<0.{PREVIEW_LIMIT}>)"),
-            )?
-            .iter()
-        {
+        let query = format!("(UID FLAGS RFC822.SIZE BODY.PEEK[]<0.{PREVIEW_LIMIT}>)");
+        for item in fetch(connection, &set, &query).await? {
             let Some(uid) = item.uid else { continue };
             let Some(body) = item.body() else { continue };
             let Some(message) = MessageParser::default().parse(body) else {
@@ -277,15 +440,6 @@ pub fn sync(
                 .and_then(|item| item.name())
                 .filter(|name| !name.is_empty())
                 .unwrap_or(address);
-            let addresses = |header: Option<&mail_parser::Address>| {
-                header
-                    .map(|list| {
-                        list.iter()
-                            .filter_map(|addr| addr.address().map(str::to_owned))
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default()
-            };
             let files = message
                 .attachments()
                 .map(|part| part.attachment_name().unwrap_or("Attachment").to_owned())
@@ -297,25 +451,25 @@ pub fn sync(
             messages.push(json!({
                 "id": format!("{}:{folder}:{validity}:{uid}", required(account, "id")?),
                 "uid": uid, "folder": folder, "from": sender, "address": address,
-                "to": addresses(message.to()), "cc": addresses(message.cc()), "replyTo": addresses(message.reply_to()), "messageId": message.message_id(),
-                "references": message.references().as_text_list().map(|values| values.iter().map(|value| value.as_ref()).collect::<Vec<_>>()).unwrap_or_default(),
-                "subject": message.subject().unwrap_or("(No subject)"),
-                "date": message.date().and_then(|date| chrono::DateTime::from_timestamp(date.to_timestamp(),0)).map(|date| date.to_rfc3339()).unwrap_or_default(),
+                "to": addresses(message.to()), "cc": addresses(message.cc()), "replyTo": reply_to(&message), "messageId": message.message_id(),
+                "references": message.references().map(|values| values.iter().collect::<Vec<_>>()).unwrap_or_default(),
+                "subject": message.subject().filter(|subject| !subject.is_empty()).unwrap_or("(No subject)"),
+                "date": message.date().and_then(|date| jiff::Timestamp::from_second(date.to_timestamp()).ok()).map(|date| date.to_string()).unwrap_or_default(),
                 "body": text, "html": html, "preview": preview, "files": files, "calendar": calendar_part(&message),
                 "unsubscribe": crate::unsubscribe::options(&message),
-                "inlineImages": (!truncated).then(|| inline_images(&message, html)).flatten(),
+                "inlineImages": (!truncated).then(|| inline_images(&message, html.as_deref())).flatten(),
                 "bodyVersion": BODY_CACHE_VERSION,
                 "truncated": truncated,
-                "read": item.flags().contains(&Flag::Seen),
-                "starred": item.flags().contains(&Flag::Flagged),
+                "read": item.flags().any(|flag| flag == Flag::Seen),
+                "starred": item.flags().any(|flag| flag == Flag::Flagged),
             }));
         }
     }
     Ok((validity, uids, messages))
 }
 
-pub fn store_flag(
-    connection: &mut Session<TlsStream<TcpStream>>,
+pub async fn store_flag(
+    connection: &mut Connection,
     uid: u32,
     field: &str,
     enabled: bool,
@@ -326,48 +480,53 @@ pub fn store_flag(
         _ => bail!("Unsupported mail flag"),
     };
     let action = if enabled { "+" } else { "-" };
-    connection.uid_store(uid.to_string(), format!("{action}FLAGS.SILENT ({flag})"))?;
-    Ok(())
+    store(
+        connection,
+        &uid.to_string(),
+        &format!("{action}FLAGS.SILENT ({flag})"),
+    )
+    .await
 }
 
-pub fn message_action(
+pub async fn message_action(
+    connection: &mut Connection,
     command: &str,
-    account: &Value,
-    password: &str,
     folder: &str,
-    uid: u32,
+    uids: &[u32],
     validity: u32,
     input: &Value,
 ) -> Result<Value> {
-    let mut connection = session(account, password)?;
-    let mailbox = if matches!(command, "unsubscribe" | "unsubscribe_headers") {
-        connection.examine(folder)?
+    let mailbox = if command == "move" {
+        connection.select(folder).await?
     } else {
-        connection.select(folder)?
+        connection.examine(folder).await?
     };
+    let uid = uids.first().context("Invalid message ID")?.to_string();
     if mailbox.uid_validity != Some(validity) {
         bail!("The mailbox changed. Sync it before trying again.");
     }
     match command {
         "move" => {
             let destination = required(input, "destination")?;
-            let capabilities = connection.capabilities()?;
-            if capabilities.has_str("MOVE") {
-                connection.uid_mv(uid.to_string(), destination)?;
-            } else {
-                if !capabilities.has_str("UIDPLUS") {
-                    bail!("This server requires MOVE or UIDPLUS to move one message safely.");
+            let capabilities = connection.capabilities().await?;
+            let can_move = capabilities.has_str("MOVE");
+            if !can_move && !capabilities.has_str("UIDPLUS") {
+                bail!("This server requires MOVE or UIDPLUS to move one message safely.");
+            }
+            for set in folder::uid_sets(uids.iter().copied()) {
+                if can_move {
+                    connection.uid_mv(&set, destination).await?;
+                } else {
+                    connection.uid_copy(&set, destination).await?;
+                    store(connection, &set, "+FLAGS.SILENT (\\Deleted)").await?;
+                    expunge(connection, &set).await?;
                 }
-                connection.uid_copy(uid.to_string(), destination)?;
-                connection.uid_store(uid.to_string(), "+FLAGS.SILENT (\\Deleted)")?;
-                connection.uid_expunge(uid.to_string())?;
             }
         }
         "unsubscribe_headers" => {
-            let items = connection.uid_fetch(uid.to_string(), "(BODY.PEEK[HEADER])")?;
+            let items = fetch(connection, &uid, "(BODY.PEEK[HEADER])").await?;
             let header = items
-                .iter()
-                .next()
+                .first()
                 .and_then(|item| item.header())
                 .context("Message headers are unavailable")?;
             let message = MessageParser::default().parse_headers(header);
@@ -376,9 +535,8 @@ pub fn message_action(
             ));
         }
         "attachment" | "message_source" | "unsubscribe" => {
-            let items =
-                connection.uid_fetch(uid.to_string(), "(RFC822.SIZE BODY.PEEK[]<0.26214401>)")?;
-            let item = items.iter().next().context("Message is unavailable")?;
+            let items = fetch(connection, &uid, "(RFC822.SIZE BODY.PEEK[]<0.26214401>)").await?;
+            let item = items.first().context("Message is unavailable")?;
             let body = item.body().context("Message is unavailable")?;
             if body.len() > 26_214_400 {
                 bail!("This message exceeds the 25 MiB download limit.");
@@ -390,7 +548,8 @@ pub fn message_action(
                 .parse(body)
                 .context("Message could not be decoded")?;
             if command == "unsubscribe" {
-                crate::unsubscribe::perform(&message, body, required(input, "unsubscribeUrl")?)?;
+                crate::unsubscribe::verify(&message, body, required(input, "unsubscribeUrl")?)
+                    .await?;
                 return Ok(json!(true));
             }
             if let Some(index) = input["index"].as_u64() {
@@ -399,13 +558,13 @@ pub fn message_action(
                     .nth(index as usize)
                     .context("Attachment is unavailable")?;
                 return Ok(
-                    json!({"name": part.attachment_name().unwrap_or("attachment"), "data": STANDARD.encode(part.contents())}),
+                    json!({"name": part.attachment_name().unwrap_or("attachment"), "data": STANDARD.encode(part.decoded())}),
                 );
             }
             let html = html_body(&message);
             return Ok(json!({
                 "body": message.body_text(0).map(|text| text.into_owned()).unwrap_or_default(), "html": html, "calendar": calendar_part(&message),
-                "inlineImages": inline_images(&message, html),
+                "inlineImages": inline_images(&message, html.as_deref()),
                 "unsubscribe": crate::unsubscribe::options(&message),
                 "bodyVersion": BODY_CACHE_VERSION, "truncated": false,
                 "files": message.attachments().map(|part| part.attachment_name().unwrap_or("Attachment")).collect::<Vec<_>>()
@@ -416,14 +575,39 @@ pub fn message_action(
     Ok(Value::Null)
 }
 
-fn html_body<'a>(message: &'a mail_parser::Message<'_>) -> Option<&'a str> {
-    (0..message.html_body_count()).find_map(|index| {
-        let part = message.html_part(index as u32)?;
-        match &part.body {
-            mail_parser::PartType::Html(html) if !html.trim().is_empty() => Some(html.as_ref()),
-            _ => None,
-        }
-    })
+fn addresses(header: Option<AddressList<'_>>) -> Vec<String> {
+    header
+        .map(|list| {
+            list.mailboxes()
+                .filter_map(|mailbox| mailbox.address().map(str::to_owned))
+                .filter(|address| !address.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Uses the first Reply-To header with an address, because some senders add an empty copy.
+fn reply_to(message: &mail_parser::Message<'_>) -> Vec<String> {
+    message
+        .headers()
+        .all("Reply-To")
+        .map(|header| {
+            let raw = [b"Reply-To:", header.raw_value(), b"\r\n\r\n"].concat();
+            MessageParser::default()
+                .parse_headers(&raw)
+                .map(|parsed| addresses(parsed.reply_to()))
+                .unwrap_or_default()
+        })
+        .find(|found| !found.is_empty())
+        .unwrap_or_default()
+}
+
+fn html_body<'a>(message: &'a mail_parser::Message<'a>) -> Option<Cow<'a, str>> {
+    message
+        .html_body()
+        .filter(|part| matches!(part.kind(), PartKind::Html))
+        .filter_map(|part| part.text())
+        .find(|html| !html.trim().is_empty())
 }
 
 fn inline_images(
@@ -439,22 +623,23 @@ fn inline_images(
     }
     let mut images = HashMap::new();
     let mut remaining = 4 * 1024 * 1024;
-    for part in &message.parts {
+    for part in message.parts() {
         let (Some(id), Some(content)) = (part.content_id(), part.content_type()) else {
             continue;
         };
         let id = id.trim().trim_matches(['<', '>']);
-        let data = part.contents();
+        let subtype = content.subtype().map(str::to_ascii_lowercase);
         let Some(
             subtype @ ("png" | "jpeg" | "gif" | "webp" | "avif" | "bmp" | "x-icon"
             | "vnd.microsoft.icon"),
-        ) = content.subtype()
+        ) = subtype.as_deref()
         else {
             continue;
         };
+        let (data, problems) = part.decoded_checked();
         if id.is_empty()
-            || content.ctype() != "image"
-            || part.is_encoding_problem
+            || !content.ctype().eq_ignore_ascii_case("image")
+            || !problems.is_empty()
             || data.is_empty()
             || data.len() > remaining
             || images.contains_key(id)
@@ -590,39 +775,6 @@ fn html_with_images(html: &str, images: &[Value]) -> Result<MultiPart> {
     Ok(related)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn signature_logo_survives_mime_round_trip() {
-        let cid = "logo-123@hajjaj-mail.local";
-        let data = "R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs=";
-        let html = format!("<p>Hello</p><img src=\"cid:{cid}\" alt=\"Logo\">");
-        let draft = json!({
-            "to": "recipient@example.org",
-            "subject": "Embedded logo",
-            "body": "Hello\nLogo",
-            "html": html,
-            "inlineImages": [{ "cid": cid, "type": "image/gif", "data": data }],
-        });
-        let bytes = build_message(&json!({"email": "sender@example.org"}), &draft, None)
-            .unwrap()
-            .formatted();
-        let parsed = MessageParser::default().parse(&bytes).unwrap();
-        assert_eq!(
-            parsed.body_text(0).unwrap().replace("\r\n", "\n").trim(),
-            "Hello\nLogo",
-        );
-        let html = html_body(&parsed).unwrap();
-        assert!(html.contains(&format!("cid:{cid}")));
-        assert_eq!(
-            inline_images(&parsed, Some(html)).unwrap().get(cid),
-            Some(&format!("data:image/gif;base64,{data}")),
-        );
-    }
-}
-
 pub struct SubmissionError {
     pub state: &'static str,
     pub message: String,
@@ -703,9 +855,14 @@ pub fn save_sent(account: &Value, password: &str, message: &Message) -> bool {
         .as_str()
         .filter(|name| !name.is_empty())
     {
-        Some(folder) => session(account, password)
-            .and_then(|mut connection| Ok(connection.append(folder, message.formatted())?))
-            .is_ok(),
+        Some(name) => block_on(async {
+            let mut connection = session(account, password).await?;
+            connection
+                .append(folder::encode(name), None, None, message.formatted())
+                .await?;
+            Ok(())
+        })
+        .is_ok(),
         None => true,
     }
 }
@@ -714,4 +871,59 @@ pub fn send(account: &Value, password: &str, draft: &Value) -> Result<Value> {
     let message = build_message(account, draft, None)?;
     deliver(account, password, &message).map_err(|error| anyhow::anyhow!(error.message))?;
     Ok(json!({"sentCopySaved":save_sent(account,password,&message)}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reply_to_survives_common_header_variants() {
+        for (header, expected) in [
+            ("Reply-To: a@r.example", vec!["a@r.example"]),
+            (
+                "reply-to:\r\n \"Support, Team\"\r\n <a@r.example>",
+                vec!["a@r.example"],
+            ),
+            (
+                "Reply-To: a@r.example, B <b@r.example>",
+                vec!["a@r.example", "b@r.example"],
+            ),
+            ("Reply-To: a@r.example\r\nReply-To: ", vec!["a@r.example"]),
+            ("Reply-To: ", vec![]),
+            ("X-Other: 1", vec![]),
+        ] {
+            let raw = format!("From: s@x.example\r\n{header}\r\n\r\nHello\r\n");
+            let message = MessageParser::default().parse(raw.as_bytes()).unwrap();
+            assert_eq!(reply_to(&message), expected, "{header}");
+        }
+    }
+
+    #[test]
+    fn signature_logo_survives_mime_round_trip() {
+        let cid = "logo-123@hajjaj-mail.local";
+        let data = "R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs=";
+        let html = format!("<p>Hello</p><img src=\"cid:{cid}\" alt=\"Logo\">");
+        let draft = json!({
+            "to": "recipient@example.org",
+            "subject": "Embedded logo",
+            "body": "Hello\nLogo",
+            "html": html,
+            "inlineImages": [{ "cid": cid, "type": "image/gif", "data": data }],
+        });
+        let bytes = build_message(&json!({"email": "sender@example.org"}), &draft, None)
+            .unwrap()
+            .formatted();
+        let parsed = MessageParser::default().parse(&bytes).unwrap();
+        assert_eq!(
+            parsed.body_text(0).unwrap().replace("\r\n", "\n").trim(),
+            "Hello\nLogo",
+        );
+        let html = html_body(&parsed).unwrap();
+        assert!(html.contains(&format!("cid:{cid}")));
+        assert_eq!(
+            inline_images(&parsed, Some(&html)).unwrap().get(cid),
+            Some(&format!("data:image/gif;base64,{data}")),
+        );
+    }
 }

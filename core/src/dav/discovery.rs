@@ -82,10 +82,10 @@ pub(super) fn discover(input: &Value) -> Result<Value> {
         for prefix in [
             "mail", "webmail", "sogo", "zimbra", "dav", "caldav", "carddav", "cloud",
         ] {
-            if let Some(url) = host_url(&format!("{prefix}.{domain}")) {
-                if !hosts.contains(&url) {
-                    hosts.push(url);
-                }
+            if let Some(url) = host_url(&format!("{prefix}.{domain}"))
+                && !hosts.contains(&url)
+            {
+                hosts.push(url);
             }
         }
     }

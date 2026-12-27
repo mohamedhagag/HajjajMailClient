@@ -85,6 +85,8 @@ export function RichComposer({
   const [linkError, setLinkError] = useState("");
   const editor = useEditor({
     textDirection: "auto",
+    // Replies already have a recipient, so start above the quoted message.
+    autofocus: draft.inReplyTo && draft.to ? "start" : false,
     extensions: [
       AutomaticParagraphDirection,
       StarterKit.configure({

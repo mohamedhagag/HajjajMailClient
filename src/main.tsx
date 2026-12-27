@@ -46,6 +46,10 @@ import {
   Settings,
   Square,
   Star,
+  FolderInput,
+  ListChecks,
+  OctagonAlert,
+  ShieldCheck,
   Trash2,
   X,
 } from "lucide-react";
@@ -125,9 +129,26 @@ import { ContextMenu, type MenuAction, type MenuRequest } from "./context-menu";
 import { collectionKey, useGoogleOrganizer } from "./google-organizer";
 import type { OutboxEntry } from "./data";
 import { calendarOccurrences, readItem, writeItem } from "./organizer";
+import {
+  findFolder,
+  folderLabel,
+  receivesMail,
+  selectableFolder,
+  specialFolder,
+  type FolderEntry,
+} from "./folders";
+import {
+  legacyDrafts,
+  loadDrafts,
+  mergeDrafts,
+  saveDrafts,
+  type SavedDraft,
+} from "./draft-store";
+import { ConfirmDialog, MoveDialog, type Confirmation } from "./mail-dialogs";
+import { quotedHtml } from "./quote";
+import { replyRecipients } from "./reply";
 import "./style.css";
 
-type SavedDraft = { id: string; data: Draft; date: string };
 const canonical = [
   "INBOX",
   "Starred",
@@ -135,6 +156,7 @@ const canonical = [
   "Drafts",
   "Outbox",
   "Archive",
+  "Spam",
   "Trash",
 ] as const;
 const labels: Record<string, string> = {
@@ -144,20 +166,13 @@ const labels: Record<string, string> = {
   Drafts: "Drafts",
   Outbox: "Outbox",
   Archive: "Archive",
+  Spam: "Spam",
   Trash: "Trash",
 };
 const stylesFor = (name: string) =>
   folderIcons[name as keyof typeof folderIcons] || Inbox;
 const folderSyncInterval = 60_000;
 const folderFullRefreshInterval = 10 * folderSyncInterval;
-const quietFolderRoles = new Set([
-  "all", "allmail", "all mail", "archive", "drafts", "flagged", "junk", "sent", "spam", "trash",
-]);
-const folderRole = (value: string) => value.toLowerCase().replace(/^\\/, "");
-const selectableFolder = ({ attributes }: Folder) =>
-  !attributes.some((attribute) => ["noselect", "nonexistent"].includes(folderRole(attribute)));
-const receivesMail = ({ name, attributes }: Folder) =>
-  ![name, ...attributes].some((value) => quietFolderRoles.has(folderRole(value)));
 const messageSortOptions = {
   newest: "Newest first",
   oldest: "Oldest first",
@@ -192,6 +207,12 @@ function compareMessages(a: Message, b: Message, order: MessageSort) {
       ) || compareMessageDates(a, b)
   );
 }
+
+const hasContent = (draft: Draft) =>
+  Boolean(
+    draft.to || draft.cc || draft.bcc || draft.subject ||
+      draft.body || draft.html || draft.files.length,
+  );
 
 function App() {
   useLayoutEffect(() => {
@@ -295,9 +316,12 @@ function App() {
   const deferredQuery = useDeferredValue(query);
   const [selected, setSelected] = useState<string | null>(null);
   const [narrowReader, setNarrowReader] = useState(false);
-  const [drafts, setDrafts] = useState<SavedDraft[]>(() =>
-    stored("drafts", []),
-  );
+  const [drafts, setDrafts] = useState<SavedDraft[]>(legacyDrafts);
+  const [draftsLoaded, setDraftsLoaded] = useState(false);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const pickAnchor = useRef<string | null>(null);
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const [moving, setMoving] = useState<Message[] | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [pendingMailtoLinks, setPendingMailtoLinks] = useState<string[]>([]);
   const [sendError, setSendError] = useState("");
@@ -447,20 +471,22 @@ function App() {
   const key = (id: string, name: string) => `${id}\n${name}`;
   const actualFolder = (account: Account, name: string) => {
     if (name === "INBOX" || name === "Starred") return "INBOX";
-    if (name === "Sent" && account.sentFolder) return account.sentFolder;
-    return (
-      folders[account.id]?.find((f) =>
-        f.attributes.some(
-          (a) => a.toLowerCase().replace(/^\\/, "") === name.toLowerCase(),
-        ),
-      )?.name ||
-      folders[account.id]?.find(
-        (f) =>
-          f.name.toLowerCase() === name.toLowerCase() ||
-          f.name.toLowerCase().endsWith("/" + name.toLowerCase()),
-      )?.name ||
-      (!folders[account.id] && !canonical.includes(name as (typeof canonical)[number]) ? name : "")
-    );
+    const known = folders[account.id];
+    if (name === "Sent" && account.sentFolder)
+      return (
+        known?.find((entry) => [entry.name, entry.label].includes(account.sentFolder))?.name ??
+        account.sentFolder
+      );
+    if (known) return findFolder(known, name)?.name ?? "";
+    return canonical.includes(name as (typeof canonical)[number]) ? "" : name;
+  };
+  const folderTitle = (name: string) => {
+    if (labels[name]) return labels[name];
+    for (const account of activeAccounts) {
+      const entry = folders[account.id]?.find((item) => item.name === name);
+      if (entry) return folderLabel(entry);
+    }
+    return name;
   };
   function unreadInFolder(name: string) {
     if (name === "Drafts" || name === "Outbox" || name === "Starred") return 0;
@@ -533,6 +559,14 @@ function App() {
       )
       .sort((a, b) => compareMessages(a, b, messageSort));
   }, [base, deferredQuery, filter, messageSort]);
+  const pickedMessages = useMemo(
+    () => visible.filter((item) => picked.has(item.id)),
+    [visible, picked],
+  );
+  useEffect(() => {
+    setPicked(new Set());
+    pickAnchor.current = null;
+  }, [folder, accountId, filter, view, deferredQuery]);
   const [page, setPage] = useState(0);
   const maxPage = Math.max(0, Math.ceil(visible.length / 50) - 1);
   const currentPage = Math.min(page, maxPage);
@@ -634,14 +668,26 @@ function App() {
     }
   }, [remoteItems, collections]);
   useEffect(() => {
-    try {
-      persist("drafts", drafts);
-    } catch {
-      feedback(
-        "Storage is full. This draft is available until you close the app.",
-      );
-    }
-  }, [drafts]);
+    void loadDrafts().then(
+      (saved) => {
+        setDrafts((current) => mergeDrafts(saved, current));
+        setDraftsLoaded(true);
+      },
+      () => feedback("Saved drafts could not be opened. Restart Hajjaj Mail to try again."),
+    );
+  }, []);
+  useEffect(() => {
+    if (!draftsLoaded) return;
+    void saveDrafts(drafts).catch(() =>
+      feedback("This draft could not be saved. It is available until you close the app."),
+    );
+  }, [drafts, draftsLoaded]);
+  // Keep a copy of the open message so a crash or restart does not lose it.
+  useEffect(() => {
+    if (!draft || busy || !hasContent(draft)) return;
+    const timer = setTimeout(() => storeDraft(draftId, draft), 1500);
+    return () => clearTimeout(timer);
+  }, [draft, draftId, busy]);
   useEffect(() => {
     void desktop?.unread(trayUnread).catch(() => {});
   }, [trayUnread]);
@@ -691,7 +737,10 @@ function App() {
     return () => clearInterval(interval);
   }, [allItems, notifications]);
 
-  function refreshFolder(account: Account, name: string, announce: boolean) {
+  function refreshFolder(
+    account: Account, name: string, announce: boolean,
+    { manual = false, label = name } = {},
+  ) {
     if (!desktop || !name) return Promise.resolve();
     const cacheKey = key(account.id, name);
     const inProgress = folderRefreshes.current.get(cacheKey);
@@ -716,9 +765,10 @@ function App() {
       const refreshed = await desktop.core<Message[]>("sync", account.id, {
         folder: name,
         limit: downloadLimits.current.get(cacheKey),
+        manual,
       });
       apply(refreshed);
-      notifyFolderMail(cacheKey, account, name, refreshed, announce);
+      notifyFolderMail(cacheKey, account, name, refreshed, announce, label);
     })().finally(() => folderRefreshes.current.delete(cacheKey));
     folderRefreshes.current.set(cacheKey, refresh);
     return refresh;
@@ -726,6 +776,7 @@ function App() {
 
   function notifyFolderMail(
     cacheKey: string, account: Account, name: string, messages: Message[], announce: boolean,
+    label = name,
   ) {
     const previous = newestFolderMail.current.get(cacheKey);
     const newest = messages.reduce<Message | undefined>(
@@ -753,7 +804,7 @@ function App() {
     });
     const item = unseen[0];
     if (!item) return;
-    const title = name !== "INBOX" ? `New mail in ${name}`
+    const title = name !== "INBOX" ? `New mail in ${label}`
       : unseen.length === 1 ? "New mail" : `${unseen.length} new messages`;
     void desktop.notify(title, `${item.from || item.address}: ${item.subject}`, {
       accountId: account.id, folder: name, id: item.id,
@@ -763,9 +814,10 @@ function App() {
   async function syncAccountFolders(account: Account, manual: boolean) {
     if (!desktop) return;
     const failures: unknown[] = [];
-    await refreshFolder(account, "INBOX", true).catch((reason) => failures.push(reason));
+    await refreshFolder(account, "INBOX", true, { manual })
+      .catch((reason) => failures.push(reason));
     const remote = await desktop.core<Folder[]>("folders", account.id, { checkStatus: true });
-    const listing = remote.map(({ name, attributes }) => ({ name, attributes }));
+    const listing = remote.map(({ name, label, delimiter, attributes }) => ({ name, label, delimiter, attributes }));
     setFolders((current) =>
       JSON.stringify(current[account.id]) === JSON.stringify(listing)
         ? current
@@ -783,7 +835,7 @@ function App() {
       if (!manual && entry.name !== openFolder && state && checkpoint?.state === state &&
           Date.now() - checkpoint.refreshedAt < folderFullRefreshInterval) continue;
       try {
-        await refreshFolder(account, entry.name, receivesMail(entry));
+        await refreshFolder(account, entry.name, receivesMail(entry), { label: folderLabel(entry) });
         if (state) folderCheckpoints.current.set(tag, { state, refreshedAt: Date.now() });
       } catch (error) {
         failures.push(error);
@@ -804,7 +856,7 @@ function App() {
     try {
       if (!changedInbox) {
         const tasks = openFolderOnly
-          ? activeAccounts.map((account) => refreshFolder(account, actualFolder(account, folder), false))
+          ? activeAccounts.map((account) => refreshFolder(account, actualFolder(account, folder), false, { manual }))
           : accounts.map((account) => syncAccountFolders(account, manual));
         const results = await Promise.allSettled(tasks);
         const failure = results.find((result) => result.status === "rejected");
@@ -1290,89 +1342,244 @@ function App() {
     setNarrowReader(false);
     setMore(false);
   }
-  function mutateMessage(
-    item: Message,
+  function mutateMessages(
+    items: Message[],
     update: (m: Message) => Message | null,
   ) {
+    const ids = new Set(items.map((item) => item.id));
     const transform = (current: Message[]) =>
       current.flatMap((value) => {
-        if (value.id !== item.id) return [value];
+        if (!ids.has(value.id)) return [value];
         const changed = update(value);
         return changed ? [changed] : [];
       });
-    if (!item.accountId) setDemo(transform);
-    else
-      setMail((current) => {
-        const tag = key(item.accountId!, item.folder);
-        return { ...current, [tag]: transform(current[tag] || []) };
-      });
+    if (items.some((item) => !item.accountId)) setDemo(transform);
+    const tags = new Set(
+      items.flatMap((item) => (item.accountId ? [key(item.accountId, item.folder)] : [])),
+    );
+    if (tags.size)
+      setMail((current) => ({
+        ...current,
+        ...Object.fromEntries([...tags].map((tag) => [tag, transform(current[tag] || [])])),
+      }));
   }
-  async function flag(item: Message, field: "read" | "starred") {
-    if (pendingMessages.current.has(item.id) || item.folder === "Drafts")
-      return;
-    pendingMessages.current.add(item.id);
-    mutateMessage(item, (m) => ({ ...m, [field]: !item[field] }));
-    try {
-      if (item.accountId && desktop) {
-        const result = await desktop.core<{ queued: boolean }>(
-          "flag",
-          item.accountId,
-          {
-            folder: item.folder,
-            uid: item.uid,
-            flag: field,
-            enabled: !item[field],
-          },
-        );
+  const mutateMessage = (item: Message, update: (m: Message) => Message | null) =>
+    mutateMessages([item], update);
+  /** Runs one server request per account and folder, and marks the messages as busy. */
+  async function withMessages(
+    items: Message[],
+    work: (group: Message[], uids: number[]) => Promise<void>,
+  ) {
+    const ready = items.filter(
+      (item) => item.folder !== "Drafts" && !pendingMessages.current.has(item.id),
+    );
+    for (const item of ready) pendingMessages.current.add(item.id);
+    const groups = new Map<string, Message[]>();
+    for (const item of ready) {
+      const tag = item.accountId ? key(item.accountId, item.folder) : "";
+      groups.set(tag, [...(groups.get(tag) ?? []), item]);
+    }
+    const failures: unknown[] = [];
+    await Promise.all(
+      [...groups.values()].map((group) =>
+        work(group, group.flatMap((item) => (item.uid ? [item.uid] : [])))
+          .catch((reason) => failures.push(reason)),
+      ),
+    );
+    for (const item of ready) pendingMessages.current.delete(item.id);
+    if (failures.length) feedback(describeError(failures[0]));
+    return ready.length > 0 && !failures.length;
+  }
+  function setFlag(items: Message[], field: "read" | "starred", enabled: boolean) {
+    return withMessages(items, async (group, uids) => {
+      const before = new Map(group.map((item) => [item.id, item[field]]));
+      mutateMessages(group, (m) => ({ ...m, [field]: enabled }));
+      const { accountId, folder } = group[0];
+      if (!accountId || !desktop) return;
+      try {
+        const result = await desktop.core<{ queued: boolean }>("flag", accountId, {
+          folder, uids, flag: field, enabled,
+        });
         if (result.queued)
           feedback("Change saved. It will sync when the server is reachable.");
+      } catch (reason) {
+        mutateMessages(group, (m) => ({ ...m, [field]: before.get(m.id) ?? m[field] }));
+        throw reason;
       }
-    } catch (reason) {
-      mutateMessage(item, (m) => ({ ...m, [field]: item[field] }));
-      feedback(describeError(reason));
-    } finally {
-      pendingMessages.current.delete(item.id);
-    }
+    });
   }
-  async function move(item: Message, destination: string) {
-    if (pendingMessages.current.has(item.id) || item.folder === "Drafts")
-      return;
-    if (!item.accountId) {
-      mutateMessage(item, (m) => ({ ...m, folder: destination }));
-      if (message?.id === item.id) {
-        setSelected(null);
-        setNarrowReader(false);
+  const flag = (item: Message, field: "read" | "starred") =>
+    setFlag([item], field, !item[field]);
+
+  /** Takes messages out of the list and opens the next one in the split view. */
+  function removeFromView(items: Message[], update: (m: Message) => Message | null) {
+    const gone = new Set(items.map((item) => item.id));
+    if (message && gone.has(message.id)) {
+      const index = visible.findIndex((item) => item.id === message.id);
+      const next =
+        visible.slice(index + 1).find((item) => !gone.has(item.id)) ??
+        visible.slice(0, Math.max(index, 0)).reverse().find((item) => !gone.has(item.id));
+      setSelected(wideInbox ? null : next?.id ?? null);
+      setNarrowReader(false);
+    }
+    mutateMessages(items, update);
+    setPicked((current) => new Set([...current].filter((id) => !gone.has(id))));
+  }
+  async function move(
+    items: Message[],
+    destination: string,
+    { done = `Moved to ${folderTitle(destination)}`, target: chosen = "" } = {},
+  ) {
+    const moved = await withMessages(items, async (group, uids) => {
+      const { accountId, folder: source } = group[0];
+      if (!accountId) {
+        removeFromView(group, (m) => ({ ...m, folder: destination }));
+        return;
       }
-      feedback(`Moved to ${destination}`);
+      const account = accounts.find((a) => a.id === accountId);
+      const target = chosen || (account && actualFolder(account, destination));
+      if (!target || !desktop)
+        throw new Error(
+          `No ${folderTitle(destination).toLowerCase()} folder was found on this account`,
+        );
+      if (target === source) throw new Error("The message is already in this folder.");
+      await desktop.core("move", accountId, { folder: source, uids, destination: target });
+      removeFromView(group, () => null);
+      // Refresh the destination on the next background sync.
+      folderCheckpoints.current.delete(key(accountId, target));
+    });
+    if (moved) feedback(done);
+  }
+  /** Spam or Trash when the message is in one of those folders, otherwise null. */
+  function disposal(item: Message) {
+    const entry = item.accountId
+      ? folders[item.accountId]?.find((value) => value.name === item.folder)
+      : { name: item.folder, attributes: [] };
+    const special = entry && specialFolder(entry);
+    return special === "Spam" || special === "Trash" ? special : null;
+  }
+  const isSpam = (item: Message) => disposal(item) === "Spam";
+  function toggleSpam(items: Message[]) {
+    if (!items.length) return;
+    void (items.every(isSpam)
+      ? move(items, "INBOX", { done: "Marked as not spam and moved to Inbox" })
+      : move(items.filter((item) => !isSpam(item)), "Spam", { done: "Marked as spam" }));
+  }
+  function trash(items: Message[]) {
+    if (!items.length) return;
+    if (!items.every(disposal)) {
+      const kept = items.filter((item) => disposal(item) !== "Trash");
+      void move(kept, "Trash");
       return;
     }
-    const account = accounts.find((a) => a.id === item.accountId);
-    const target = account && actualFolder(account, destination);
-    if (!target || !desktop) {
-      feedback(
-        `No ${destination.toLowerCase()} folder was found on this account`,
+    const one = items.length === 1;
+    setConfirmation({
+      title: one ? "Delete message permanently" : `Delete ${items.length} messages permanently`,
+      detail: `${one ? `“${items[0].subject || "(No subject)"}” will be deleted` : "The selected messages will be deleted"} from the mail server. This can’t be undone.`,
+      action: "Delete permanently",
+      run: async () => {
+        const deleted = await withMessages(items, async (group, uids) => {
+          const { accountId, folder } = group[0];
+          if (accountId) await desktop?.core("delete", accountId, { folder, uids });
+          removeFromView(group, () => null);
+        });
+        if (deleted) feedback(one ? "Message deleted" : "Messages deleted");
+      },
+    });
+  }
+  /** Accounts whose folder behind this sidebar entry is Spam or Trash. */
+  const disposableTargets = (name: string) =>
+    activeAccounts.flatMap((account) => {
+      const target = actualFolder(account, name);
+      const entry = folders[account.id]?.find((item) => item.name === target);
+      const special = entry && specialFolder(entry);
+      return special === "Spam" || special === "Trash" ? [{ account, target }] : [];
+    });
+  const canEmpty = (name: string) =>
+    showDemo
+      ? (name === "Trash" || name === "Spam") && demo.some((item) => item.folder === name)
+      : Boolean(desktop) && disposableTargets(name).length > 0;
+  function emptyFolder(name: string) {
+    const targets = disposableTargets(name);
+    const title = folderTitle(name);
+    const owners = targets.map(({ account }) => account.email).join(", ");
+    setConfirmation({
+      title: `Empty ${title}`,
+      detail: `Every message in ${title}${owners && ` for ${owners}`} will be permanently deleted, including messages that aren’t shown here. This can’t be undone.`,
+      action: `Empty ${title}`,
+      run: async () => {
+        if (showDemo) {
+          setDemo((current) => current.filter((item) => item.folder !== name));
+          feedback(`${title} is empty`);
+          return;
+        }
+        let deleted = 0;
+        const failures: string[] = [];
+        for (const { account, target } of targets) {
+          try {
+            const result = await desktop!.core<{ deleted: number }>("empty", account.id, {
+              folder: target,
+            });
+            deleted += result.deleted;
+            setMail((current) => ({ ...current, [key(account.id, target)]: [] }));
+          } catch (reason) {
+            failures.push(`${account.email}: ${describeError(reason)}`);
+          }
+        }
+        setSelected(null);
+        setPicked(new Set());
+        if (failures.length) throw new Error(failures.join(" "));
+        feedback(
+          deleted === 1 ? "1 message deleted" : `${deleted.toLocaleString()} messages deleted`,
+        );
+      },
+    });
+  }
+  async function markAllRead(name: string) {
+    if (showDemo) {
+      setDemo((current) =>
+        current.map((item) => (item.folder === name ? { ...item, read: true } : item)),
       );
       return;
     }
-    if (target === item.folder) return;
-    pendingMessages.current.add(item.id);
-    try {
-      await desktop.core("move", item.accountId, {
-        folder: item.folder,
-        uid: item.uid,
-        destination: target,
-      });
-      mutateMessage(item, () => null);
-      if (message?.id === item.id) {
-        setSelected(null);
-        setNarrowReader(false);
-      }
-      feedback(`Moved to ${destination}`);
-    } catch (reason) {
-      feedback(describeError(reason));
-    } finally {
-      pendingMessages.current.delete(item.id);
-    }
+    const results = await Promise.allSettled(
+      activeAccounts.map(async (account) => {
+        const target = actualFolder(account, name);
+        if (!target || !desktop) return;
+        await desktop.core("mark_all_read", account.id, { folder: target });
+        setMail((current) => {
+          const tag = key(account.id, target);
+          return {
+            ...current,
+            [tag]: (current[tag] || []).map((item) => (item.read ? item : { ...item, read: true })),
+          };
+        });
+      }),
+    );
+    const failed = results.find((result) => result.status === "rejected");
+    feedback(failed ? describeError(failed.reason) : `Everything in ${folderTitle(name)} is read`);
+  }
+  function togglePick(item: Message, range = false) {
+    if (item.folder === "Drafts") return;
+    const from = visible.findIndex((value) => value.id === pickAnchor.current);
+    const to = visible.findIndex((value) => value.id === item.id);
+    setPicked((current) => {
+      const next = new Set(current);
+      if (range && from >= 0 && to >= 0) {
+        for (const value of visible.slice(Math.min(from, to), Math.max(from, to) + 1))
+          next.add(value.id);
+      } else if (!next.delete(item.id)) next.add(item.id);
+      return next;
+    });
+    if (!range || from < 0) pickAnchor.current = item.id;
+  }
+  /** Folders the messages can move to. They must share one account. */
+  function moveTargets(items: Message[]): FolderEntry[] {
+    const [first] = items;
+    if (!first?.accountId || items.some((item) => item.accountId !== first.accountId)) return [];
+    return (folders[first.accountId] ?? []).filter(
+      (entry) => selectableFolder(entry) && items.some((item) => item.folder !== entry.name),
+    );
   }
   async function expandMessage(item: Message, reload = false) {
     if (!item.accountId || !desktop || pendingBodies.current.has(item.id))
@@ -1617,14 +1824,30 @@ function App() {
       {
         label: "Archive",
         icon: <Archive size={16} />,
-        run: () => void move(item, "Archive"),
+        run: () => void move([item], "Archive"),
         divider: true,
       },
+      ...(moveTargets([item]).length ? [{
+        label: "Move to folder…",
+        icon: <FolderInput size={16} />,
+        run: () => setMoving([item]),
+      }] : []),
       {
-        label: "Move to trash",
+        label: isSpam(item) ? "Not spam" : "Mark as spam",
+        icon: isSpam(item) ? <ShieldCheck size={16} /> : <OctagonAlert size={16} />,
+        run: () => toggleSpam([item]),
+      },
+      {
+        label: "Select",
+        icon: <ListChecks size={16} />,
+        run: () => togglePick(item),
+      },
+      {
+        label: disposal(item) ? "Delete permanently" : "Move to trash",
         icon: <Trash2 size={16} />,
-        run: () => void move(item, "Trash"),
+        run: () => trash([item]),
         danger: true,
+        divider: true,
       },
     ];
   }
@@ -1720,7 +1943,7 @@ function App() {
       const results = await Promise.allSettled(
         activeAccounts.flatMap((account) => {
           const target = actualFolder(account, name);
-          return target ? [refreshFolder(account, target, false)] : [];
+          return target ? [refreshFolder(account, target, false, { manual: true })] : [];
         }),
       );
       const failed = results.find((result) => result.status === "rejected");
@@ -1764,29 +1987,39 @@ function App() {
         divider: true,
       });
     }
+    if (
+      !virtual &&
+      name !== "Starred" &&
+      (showDemo || activeAccounts.some((account) => actualFolder(account, name)))
+    ) {
+      options.push({
+        label: "Mark all as read",
+        icon: <MailOpen size={16} />,
+        run: () => void markAllRead(name),
+      });
+    }
+    if (canEmpty(name)) {
+      options.push({
+        label: `Empty ${folderTitle(name)}…`,
+        icon: <Trash2 size={16} />,
+        run: () => emptyFolder(name),
+        divider: true,
+        danger: true,
+      });
+    }
     return options;
   }
 
   function reply(item: Message, mode: "reply" | "all" | "forward") {
     const prefix = mode === "forward" ? "Fwd:" : "Re:";
-    const sender = item.replyTo?.join(", ") || item.address;
-    const own = new Set(
-      [
-        ...accounts.map((account) => account.email),
-        sender,
-        ...(item.replyTo || []),
-      ].map((address) => address.toLowerCase()),
-    );
-    const cc =
-      mode === "all"
-        ? [...new Set([...(item.to || []), ...(item.cc || [])])]
-            .filter((address) => !own.has(address.toLowerCase()))
-            .join(", ")
-        : "";
+    const recipients =
+      mode === "forward"
+        ? { to: "", cc: "" }
+        : replyRecipients(item, mode, accounts.map((account) => account.email));
+    const attribution = `${item.from} wrote:`;
     openComposer({
       accountId: item.accountId,
-      to: mode === "forward" ? "" : sender,
-      cc,
+      ...recipients,
       inReplyTo: mode === "forward" ? undefined : item.messageId,
       references:
         mode !== "forward" && item.messageId
@@ -1795,29 +2028,23 @@ function App() {
       subject: item.subject.toLowerCase().startsWith(prefix.toLowerCase())
         ? item.subject
         : `${prefix} ${item.subject}`,
-      body: `\n\n${item.from} wrote:\n${item.body
+      body: `\n${attribution}\n${item.body
         .split("\n")
         .map((line) => "> " + line)
         .join("\n")}`,
-    });
+      html: quotedHtml(attribution, item.html, item.body),
+    }, true);
+  }
+  function storeDraft(id: string, data: Draft) {
+    setDrafts((current) => [
+      ...current.filter((item) => item.id !== id),
+      { id, data, date: new Date().toISOString() },
+    ]);
   }
   function saveDraft(announce: boolean) {
     if (!draft || busy) return;
-    if (
-      draft.to ||
-      draft.cc ||
-      draft.bcc ||
-      draft.subject ||
-      draft.body ||
-      draft.html ||
-      draft.files.length
-    ) {
-      const saved = [
-        ...drafts.filter((item) => item.id !== draftId),
-        { id: draftId, data: draft, date: new Date().toISOString() },
-      ];
-      persist("drafts", saved);
-      setDrafts(saved);
+    if (hasContent(draft)) {
+      storeDraft(draftId, draft);
       if (announce) feedback("Draft saved");
     }
     setDraft(null);
@@ -1953,7 +2180,7 @@ function App() {
         (["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName) ||
           event.target.isContentEditable);
       if (event.defaultPrevented || event.isComposing || event.altKey) return;
-      if (dialog || editItem || unsubscribeMessage || (draft && !composerWindow.current)) return;
+      if (dialog || editItem || unsubscribeMessage || confirmation || moving || (draft && !composerWindow.current)) return;
       if (modifier && pressed === "k") {
         event.preventDefault();
         search.current?.focus();
@@ -1981,8 +2208,15 @@ function App() {
         void (view === "mail" ? sync(true) : syncOrganizer());
         return;
       }
+      if (modifier && pressed === "a" && !typing && view === "mail" &&
+          folder !== "Outbox" && folder !== "Drafts") {
+        event.preventDefault();
+        setPicked(new Set(visible.map((item) => item.id)));
+        return;
+      }
       if (pressed === "escape") {
-        if (wideInbox && narrowReader && !more) {
+        if (picked.size) setPicked(new Set());
+        else if (wideInbox && narrowReader && !more) {
           backToMessages();
         } else if (query) {
           setQuery("");
@@ -2034,10 +2268,16 @@ function App() {
               message,
               pressed === "r" ? "reply" : pressed === "a" ? "all" : "forward",
             );
-          if (pressed === "s") void flag(message, "starred");
-          if (pressed === "u") void flag(message, "read");
-          if (pressed === "e") void move(message, "Archive");
-          if (pressed === "delete") void move(message, "Trash");
+          const targets = pickedMessages.length ? pickedMessages : [message];
+          if (pressed === "s")
+            void setFlag(targets, "starred", !targets.every((item) => item.starred));
+          if (pressed === "u")
+            void setFlag(targets, "read", !targets.every((item) => item.read));
+          if (pressed === "e") void move(targets, "Archive");
+          if (pressed === "delete") trash(targets);
+          if (pressed === "!") toggleSpam(targets);
+          if (pressed === "x") togglePick(message);
+          if (pressed === "v" && moveTargets(targets).length) setMoving(targets);
         }
       }
     };
@@ -2091,13 +2331,19 @@ function App() {
 
       <Tool
         label="Archive (E)"
-        onClick={() => void move(message, "Archive")}
+        onClick={() => void move([message], "Archive")}
       >
         <Archive size={17} />
       </Tool>
       <Tool
-        label="Move to trash (Delete)"
-        onClick={() => void move(message, "Trash")}
+        label={isSpam(message) ? "Not spam (!)" : "Mark as spam (!)"}
+        onClick={() => toggleSpam([message])}
+      >
+        {isSpam(message) ? <ShieldCheck size={17} /> : <OctagonAlert size={17} />}
+      </Tool>
+      <Tool
+        label={disposal(message) ? "Delete permanently (Delete)" : "Move to trash (Delete)"}
+        onClick={() => trash([message])}
       >
         <Trash2 size={17} />
       </Tool>
@@ -2322,26 +2568,26 @@ function App() {
                   aria-current={
                     view === "mail" && folder === name ? "page" : undefined
                   }
-                  title={unreadCount > 0 ? `${labels[name] || name} (${unreadCount} unread)` : labels[name] || name}
-                  aria-label={labels[name] || name}
+                  title={unreadCount > 0 ? `${folderTitle(name)} (${unreadCount} unread)` : folderTitle(name)}
+                  aria-label={folderTitle(name)}
                   onClick={() => switchFolder(name)}
                   onContextMenu={(event) =>
                     openContext(
                       event,
-                      `${labels[name] || name} actions`,
+                      `${folderTitle(name)} actions`,
                       folderActions(name),
                     )
                   }
                   onKeyDown={(event) =>
                     openContext(
                       event,
-                      `${labels[name] || name} actions`,
+                      `${folderTitle(name)} actions`,
                       folderActions(name),
                     )
                   }
                 >
                   <Icon size={18} />
-                  <span>{labels[name] || name}</span>
+                  <span>{folderTitle(name)}</span>
                   {unreadCount > 0 && <small title={`${unreadCount} unread`}>{unreadCount}</small>}
                   {name === "Outbox" && outbox.length > 0 && (
                     <small>{outbox.length}</small>
@@ -2442,7 +2688,7 @@ function App() {
             <section className="message-list">
               <div className="list-head">
                 <div className="list-title">
-                  <h1>{labels[folder] || folder}</h1>
+                  <h1>{folderTitle(folder)}</h1>
                   {!deskToolbar && (
                     <Tool label="Sync mail" onClick={() => void sync(true)}>
                       <RefreshCw size={17} className={syncing ? "spin" : ""} />
@@ -2458,8 +2704,59 @@ function App() {
                       <span>·</span> {selectedFolderUnread} unread
                     </>
                   )}
+                  {canEmpty(folder) && (
+                    <button type="button" className="empty-folder" onClick={() => emptyFolder(folder)}>
+                      Empty {folderTitle(folder)}
+                    </button>
+                  )}
                 </div>
               </div>
+              {pickedMessages.length > 0 && (
+                <div className="pick-bar" role="toolbar" aria-label="Selected messages">
+                  <Tool label="Clear selection (Esc)" onClick={() => setPicked(new Set())}>
+                    <X size={16} />
+                  </Tool>
+                  <span aria-live="polite">{pickedMessages.length} selected</span>
+                  {pickedMessages.length < visible.length && (
+                    <button
+                      type="button"
+                      className="older"
+                      onClick={() => setPicked(new Set(visible.map((item) => item.id)))}
+                    >
+                      Select all {visible.length}
+                    </button>
+                  )}
+                  <span className="pick-actions">
+                    <Tool
+                      label={pickedMessages.every((item) => item.read) ? "Mark as unread (U)" : "Mark as read (U)"}
+                      onClick={() =>
+                        void setFlag(pickedMessages, "read", !pickedMessages.every((item) => item.read))}
+                    >
+                      {pickedMessages.every((item) => item.read) ? <Mail size={16} /> : <MailOpen size={16} />}
+                    </Tool>
+                    <Tool label="Archive (E)" onClick={() => void move(pickedMessages, "Archive")}>
+                      <Archive size={16} />
+                    </Tool>
+                    {moveTargets(pickedMessages).length > 0 && (
+                      <Tool label="Move to folder (V)" onClick={() => setMoving(pickedMessages)}>
+                        <FolderInput size={16} />
+                      </Tool>
+                    )}
+                    <Tool
+                      label={pickedMessages.every(isSpam) ? "Not spam (!)" : "Mark as spam (!)"}
+                      onClick={() => toggleSpam(pickedMessages)}
+                    >
+                      {pickedMessages.every(isSpam) ? <ShieldCheck size={16} /> : <OctagonAlert size={16} />}
+                    </Tool>
+                    <Tool
+                      label={pickedMessages.every(disposal) ? "Delete permanently (Delete)" : "Move to trash (Delete)"}
+                      onClick={() => trash(pickedMessages)}
+                    >
+                      <Trash2 size={16} />
+                    </Tool>
+                  </span>
+                </div>
+              )}
               <div className="tabs mail-tabs">
                 {["All messages", "Unread"].map((value) => (
                   <button
@@ -2497,7 +2794,7 @@ function App() {
                   </select>
                 )}
               </div>
-              <div ref={list} className="mail-rows" aria-label="Messages" tabIndex={wideInbox ? -1 : undefined}>
+              <div ref={list} className={`mail-rows${picked.size ? " picking" : ""}`} aria-label="Messages" tabIndex={wideInbox ? -1 : undefined}>
                 {rows.length === 0 ? (
                   <Empty
                     title={
@@ -2531,7 +2828,7 @@ function App() {
                     const groupLabel = group && (
                       day === dayKey()
                         ? "Today"
-                        : messageTime(item.date) === "Yesterday"
+                        : day === dayKey(new Date(Date.now() - 86_400_000))
                           ? "Yesterday"
                           : date.toLocaleDateString(undefined, {
                               weekday: "long",
@@ -2557,7 +2854,7 @@ function App() {
                           <div className="group-title">{groupLabel}</div>
                         )}
                         <div
-                          className={`mail-row ${current ? "current" : ""} ${!item.read ? "unread" : ""}`}
+                          className={`mail-row ${current ? "current" : ""} ${!item.read ? "unread" : ""} ${picked.has(item.id) ? "picked" : ""}`}
                           style={
                             item.accountId
                               ? entityStyle(accountColors.color(item.accountId))
@@ -2578,11 +2875,25 @@ function App() {
                             )
                           }
                         >
+                          {item.folder !== "Drafts" && (
+                            <input
+                              type="checkbox"
+                              className="row-pick"
+                              aria-label={`Select ${item.subject || "message"}`}
+                              checked={picked.has(item.id)}
+                              onClick={(event) => togglePick(item, event.shiftKey)}
+                              onChange={() => {}}
+                            />
+                          )}
                           {wideInbox && star}
                           <button
                             className="mail-open"
                             aria-current={current ? "true" : undefined}
-                            onClick={() => openMessage(item)}
+                            onClick={(event) => {
+                              if (event.ctrlKey || event.metaKey) togglePick(item);
+                              else if (event.shiftKey) togglePick(item, true);
+                              else openMessage(item);
+                            }}
                           >
                             {!wideInbox && <Avatar name={item.from} size={35} />}
                             <span className="mail-summary">
@@ -2606,7 +2917,7 @@ function App() {
                               <Tool label={item.read ? "Mark as unread" : "Mark as read"} onClick={() => void flag(item, "read")}>
                                 {item.read ? <Mail size={15} /> : <MailOpen size={15} />}
                               </Tool>
-                              <Tool label="Archive message" onClick={() => void move(item, "Archive")}>
+                              <Tool label="Archive message" onClick={() => void move([item], "Archive")}>
                                 <Archive size={15} />
                               </Tool>
                             </div>
@@ -2687,7 +2998,7 @@ function App() {
                         </button>
                       </span>
                       <Inbox size={17} />
-                      <span>{labels[folder] || folder}</span>
+                      <span>{folderTitle(folder)}</span>
                       <ChevronRight size={13} />
                       <span className="crumb-label">Message</span>
                     </div>
@@ -2939,6 +3250,24 @@ function App() {
         <ContextMenu menu={contextMenu} close={closeContextMenu} />
       )}
       {dialog === "help" && <Help close={() => setDialog(null)} />}
+      {confirmation && (
+        <ConfirmDialog request={confirmation} close={() => setConfirmation(null)} />
+      )}
+      {moving && (
+        <MoveDialog
+          count={moving.length}
+          folders={moveTargets(moving)}
+          close={() => setMoving(null)}
+          move={(target) => {
+            setMoving(null);
+            const label = target.name.toUpperCase() === "INBOX" ? "Inbox" : folderLabel(target);
+            void move(moving.filter((item) => item.folder !== target.name), target.name, {
+              target: target.name,
+              done: `Moved to ${label}`,
+            });
+          }}
+        />
+      )}
       {unsubscribeMessage && (
         <UnsubscribeDialog
           message={unsubscribeMessage}
