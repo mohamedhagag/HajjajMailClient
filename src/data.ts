@@ -79,7 +79,11 @@ export type Draft = {
   inReplyTo?: string;
   references?: string[];
 };
-export type Folder = { name: string; attributes: string[] };
+export type Folder = {
+  name: string;
+  attributes: string[];
+  syncState?: [messages: number, uidNext: number, uidValidity: number, unseen: number] | null;
+};
 export type MailNotificationTarget = {
   accountId: string;
   folder: string;

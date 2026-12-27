@@ -148,6 +148,16 @@ const labels: Record<string, string> = {
 };
 const stylesFor = (name: string) =>
   folderIcons[name as keyof typeof folderIcons] || Inbox;
+const folderSyncInterval = 60_000;
+const folderFullRefreshInterval = 10 * folderSyncInterval;
+const quietFolderRoles = new Set([
+  "all", "allmail", "all mail", "archive", "drafts", "flagged", "junk", "sent", "spam", "trash",
+]);
+const folderRole = (value: string) => value.toLowerCase().replace(/^\\/, "");
+const selectableFolder = ({ attributes }: Folder) =>
+  !attributes.some((attribute) => ["noselect", "nonexistent"].includes(folderRole(attribute)));
+const receivesMail = ({ name, attributes }: Folder) =>
+  ![name, ...attributes].some((value) => quietFolderRoles.has(folderRole(value)));
 const messageSortOptions = {
   newest: "Newest first",
   oldest: "Oldest first",
@@ -390,7 +400,10 @@ function App() {
   const readerBack = useRef<HTMLButtonElement>(null);
   const mailSyncLock = useRef(false);
   const pendingInboxSyncs = useRef(new Map<string, Account>());
-  const initializedInboxes = useRef(new Map<string, Set<string>>());
+  const folderCheckpoints = useRef(new Map<string, { state: string; refreshedAt: number }>());
+  const newestFolderMail = useRef(new Map<string, { generation?: string; uid: number }>());
+  const recentNotifications = useRef(new Set<string>());
+  const folderRefreshes = useRef(new Map<string, Promise<void>>());
   const downloadLimits = useRef(new Map<string, number>());
   const pendingMessages = useRef(new Set<string>());
   const pendingBodies = useRef(new Set<string>());
@@ -446,16 +459,36 @@ function App() {
           f.name.toLowerCase() === name.toLowerCase() ||
           f.name.toLowerCase().endsWith("/" + name.toLowerCase()),
       )?.name ||
-      (!canonical.includes(name as (typeof canonical)[number]) ? name : "")
+      (!folders[account.id] && !canonical.includes(name as (typeof canonical)[number]) ? name : "")
     );
   };
-  const unread = showDemo
-    ? demo.filter((m) => m.folder === "INBOX" && !m.read).length
-    : accounts.reduce(
-        (sum, a) =>
-          sum + (mail[key(a.id, "INBOX")] || []).filter((m) => !m.read).length,
-        0,
-      );
+  function unreadInFolder(name: string) {
+    if (name === "Drafts" || name === "Outbox" || name === "Starred") return 0;
+    if (showDemo) return demo.filter((message) => message.folder === name && !message.read).length;
+    return activeAccounts.reduce(
+      (sum, account) =>
+        sum + (mail[key(account.id, actualFolder(account, name))] || [])
+          .filter((message) => !message.read).length,
+      0,
+    );
+  }
+  const trayUnread = useMemo(() => {
+    const unseen = new Set<string>();
+    for (const account of accounts) {
+      const names = new Set(["INBOX"]);
+      for (const entry of folders[account.id] || []) {
+        if (selectableFolder(entry) && receivesMail(entry) && entry.name.toUpperCase() !== "INBOX")
+          names.add(entry.name);
+      }
+      for (const name of names) {
+        for (const message of mail[key(account.id, name)] || []) {
+          if (!message.read) unseen.add(key(account.id, message.messageId || message.id));
+        }
+      }
+    }
+    return unseen.size;
+  }, [accounts, folders, mail]);
+  const selectedFolderUnread = unreadInFolder(folder);
   const base = useMemo(() => {
     if (folder === "Drafts")
       return drafts.map(({ id, data, date }): Message => ({
@@ -610,8 +643,8 @@ function App() {
     }
   }, [drafts]);
   useEffect(() => {
-    void desktop?.unread(showDemo ? 0 : unread).catch(() => {});
-  }, [showDemo, unread]);
+    void desktop?.unread(trayUnread).catch(() => {});
+  }, [trayUnread]);
   useEffect(() => {
     void desktop
       ?.accounts()
@@ -658,13 +691,12 @@ function App() {
     return () => clearInterval(interval);
   }, [allItems, notifications]);
 
-  async function refreshFolder(
-    account: Account,
-    name: string,
-    announce: boolean,
-  ) {
-    if (!desktop || !name) return;
+  function refreshFolder(account: Account, name: string, announce: boolean) {
+    if (!desktop || !name) return Promise.resolve();
     const cacheKey = key(account.id, name);
+    const inProgress = folderRefreshes.current.get(cacheKey);
+    if (inProgress) return inProgress;
+
     const apply = (messages: Message[]) => setMail((current) => {
       const images = new Map((current[cacheKey] || []).map((m) => [m.id, m.inlineImages]));
       return {
@@ -676,39 +708,91 @@ function App() {
         })),
       };
     });
-    const cached = await desktop.core<Message[]>("cache", account.id, {
-      folder: name,
-    });
-    apply(cached);
-    const refreshed = await desktop.core<Message[]>("sync", account.id, {
-      folder: name,
-      limit: downloadLimits.current.get(cacheKey),
-    });
-    apply(refreshed);
-    if (name === "INBOX") {
-      const previous = initializedInboxes.current.get(account.id);
-      const newUnread = previous
-        ? refreshed.filter((m) => !m.read && !previous.has(m.id))
-        : [];
-      initializedInboxes.current.set(
-        account.id,
-        new Set(refreshed.map((m) => m.id)),
-      );
-      const newest = newUnread[0];
-      if (announce && notifications && newest)
-        void desktop
-          .notify(
-            newUnread.length === 1
-              ? "New mail"
-              : `${newUnread.length} new messages`,
-            `${newest.from || newest.address}: ${newest.subject}`,
-            { accountId: account.id, folder: name, id: newest.id },
-          )
-          .catch(() => {});
-    }
+    const refresh = (async () => {
+      if (!newestFolderMail.current.has(cacheKey)) {
+        const cached = await desktop.core<Message[]>("cache", account.id, { folder: name });
+        apply(cached);
+      }
+      const refreshed = await desktop.core<Message[]>("sync", account.id, {
+        folder: name,
+        limit: downloadLimits.current.get(cacheKey),
+      });
+      apply(refreshed);
+      notifyFolderMail(cacheKey, account, name, refreshed, announce);
+    })().finally(() => folderRefreshes.current.delete(cacheKey));
+    folderRefreshes.current.set(cacheKey, refresh);
+    return refresh;
   }
 
-  async function sync(manual = false, changedInbox?: Account) {
+  function notifyFolderMail(
+    cacheKey: string, account: Account, name: string, messages: Message[], announce: boolean,
+  ) {
+    const previous = newestFolderMail.current.get(cacheKey);
+    const newest = messages.reduce<Message | undefined>(
+      (latest, item) => (item.uid ?? 0) > (latest?.uid ?? 0) ? item : latest,
+      undefined,
+    );
+    const generation = newest?.id.slice(0, newest.id.lastIndexOf(":")) ?? previous?.generation;
+    const sameGeneration = !previous?.generation || generation === previous.generation;
+    newestFolderMail.current.set(cacheKey, {
+      generation,
+      uid: Math.max(newest?.uid ?? 0, sameGeneration ? previous?.uid ?? 0 : 0),
+    });
+    if (!desktop || !announce || !notifications || !previous || !sameGeneration) return;
+    const unseen = messages.filter((item) => {
+      if (item.read || (item.uid ?? 0) <= previous.uid) return false;
+      if (!item.messageId) return true;
+      const identifier = key(account.id, item.messageId);
+      if (recentNotifications.current.has(identifier)) return false;
+      recentNotifications.current.add(identifier);
+      if (recentNotifications.current.size > 1024) {
+        const oldest = recentNotifications.current.values().next().value;
+        if (oldest) recentNotifications.current.delete(oldest);
+      }
+      return true;
+    });
+    const item = unseen[0];
+    if (!item) return;
+    const title = name !== "INBOX" ? `New mail in ${name}`
+      : unseen.length === 1 ? "New mail" : `${unseen.length} new messages`;
+    void desktop.notify(title, `${item.from || item.address}: ${item.subject}`, {
+      accountId: account.id, folder: name, id: item.id,
+    }).catch(() => {});
+  }
+
+  async function syncAccountFolders(account: Account, manual: boolean) {
+    if (!desktop) return;
+    const failures: unknown[] = [];
+    await refreshFolder(account, "INBOX", true).catch((reason) => failures.push(reason));
+    const remote = await desktop.core<Folder[]>("folders", account.id, { checkStatus: true });
+    const listing = remote.map(({ name, attributes }) => ({ name, attributes }));
+    setFolders((current) =>
+      JSON.stringify(current[account.id]) === JSON.stringify(listing)
+        ? current
+        : { ...current, [account.id]: listing },
+    );
+    const openFolder = actualFolder(account, folder);
+    for (const entry of remote) {
+      if (!selectableFolder(entry) || entry.name.toUpperCase() === "INBOX") continue;
+      if (pendingInboxSyncs.current.delete(account.id)) {
+        await refreshFolder(account, "INBOX", true).catch((reason) => failures.push(reason));
+      }
+      const tag = key(account.id, entry.name);
+      const state = entry.syncState?.join(":");
+      const checkpoint = folderCheckpoints.current.get(tag);
+      if (!manual && entry.name !== openFolder && state && checkpoint?.state === state &&
+          Date.now() - checkpoint.refreshedAt < folderFullRefreshInterval) continue;
+      try {
+        await refreshFolder(account, entry.name, receivesMail(entry));
+        if (state) folderCheckpoints.current.set(tag, { state, refreshedAt: Date.now() });
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length) throw failures[0];
+  }
+
+  async function sync(manual = false, changedInbox?: Account, openFolderOnly = false) {
     if (!desktop || !accounts.length) {
       if (manual) feedback("Connect an account to sync mail");
       return;
@@ -719,23 +803,10 @@ function App() {
     setSyncing(true);
     try {
       if (!changedInbox) {
-        const results = await Promise.allSettled(
-          accounts.map(async (account) => {
-            await refreshFolder(account, "INBOX", true);
-            if (manual || !folders[account.id]) {
-              const remote = await desktop!.core<Folder[]>("folders", account.id);
-              setFolders((current) => ({ ...current, [account.id]: remote }));
-            }
-            const name = actualFolder(account, folder);
-            if (
-              name &&
-              name !== "INBOX" &&
-              folder !== "Drafts" &&
-              activeAccounts.includes(account)
-            )
-              await refreshFolder(account, name, false);
-          }),
-        );
+        const tasks = openFolderOnly
+          ? activeAccounts.map((account) => refreshFolder(account, actualFolder(account, folder), false))
+          : accounts.map((account) => syncAccountFolders(account, manual));
+        const results = await Promise.allSettled(tasks);
         const failure = results.find((result) => result.status === "rejected");
         setStatus(failure ? describeError(failure.reason) : "");
         if (manual)
@@ -757,12 +828,13 @@ function App() {
       setSyncing(false);
     }
   }
+  const syncInBackground = useEffectEvent(() => void sync());
   useEffect(() => {
     if (!accounts.length) return;
-    void sync();
-    const interval = setInterval(() => void sync(), 60_000);
+    syncInBackground();
+    const interval = setInterval(syncInBackground, folderSyncInterval);
     return () => clearInterval(interval);
-  }, [accounts, notifications]);
+  }, [accounts]);
   useEffect(() => {
     if (folder === "INBOX" || folder === "Starred" || folder === "Drafts")
       return;
@@ -786,7 +858,7 @@ function App() {
         Math.min(500, (downloadLimits.current.get(tag) || 100) + 100),
       );
     }
-    await sync(true);
+    await sync(true, undefined, true);
   }
 
   async function syncOrganizer() {
@@ -1976,7 +2048,7 @@ function App() {
     new Set(
       activeAccounts.flatMap((a) =>
         (folders[a.id] || [])
-          .filter((f) => !f.attributes.includes("NoSelect"))
+          .filter(selectableFolder)
           .map((f) => f.name),
       ),
     ),
@@ -2240,6 +2312,7 @@ function App() {
           <nav className="folder-list">
             {[...canonical, ...otherFolders].map((name) => {
               const Icon = stylesFor(name);
+              const unreadCount = unreadInFolder(name);
               return (
                 <button
                   key={name}
@@ -2249,7 +2322,7 @@ function App() {
                   aria-current={
                     view === "mail" && folder === name ? "page" : undefined
                   }
-                  title={labels[name] || name}
+                  title={unreadCount > 0 ? `${labels[name] || name} (${unreadCount} unread)` : labels[name] || name}
                   aria-label={labels[name] || name}
                   onClick={() => switchFolder(name)}
                   onContextMenu={(event) =>
@@ -2269,7 +2342,7 @@ function App() {
                 >
                   <Icon size={18} />
                   <span>{labels[name] || name}</span>
-                  {name === "INBOX" && unread > 0 && <small>{unread}</small>}
+                  {unreadCount > 0 && <small title={`${unreadCount} unread`}>{unreadCount}</small>}
                   {name === "Outbox" && outbox.length > 0 && (
                     <small>{outbox.length}</small>
                   )}
@@ -2379,10 +2452,10 @@ function App() {
                 <div className="list-meta">
                   {visible.length}{" "}
                   {visible.length === 1 ? "message" : "messages"}
-                  {folder === "INBOX" && unread > 0 && (
+                  {selectedFolderUnread > 0 && (
                     <>
                       {" "}
-                      <span>·</span> {unread} unread
+                      <span>·</span> {selectedFolderUnread} unread
                     </>
                   )}
                 </div>

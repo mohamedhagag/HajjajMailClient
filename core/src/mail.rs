@@ -4,7 +4,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use imap::{
     Authenticator, Client, Session,
     extensions::idle::WaitOutcome,
-    types::{Flag, NameAttribute},
+    types::{Flag, NameAttribute, StatusAttribute, UnsolicitedResponse},
 };
 use lettre::{
     Message,
@@ -120,12 +120,61 @@ fn port(account: &Value, key: &str) -> Result<u16> {
         .with_context(|| format!("Invalid {key}"))
 }
 
-pub fn folders(account: &Value, password: &str) -> Result<Value> {
+pub fn folders(account: &Value, password: &str, check_status: bool) -> Result<Value> {
     let mut connection = session(account, password)?;
-    let folders = connection.list(None, Some("*"))?.iter().map(|folder| {
-        json!({"name": folder.name(), "attributes": folder.attributes().iter().map(|v| match v { NameAttribute::Custom(value) => value.to_string(), system => format!("{system:?}") }).collect::<Vec<_>>()})
-    }).collect::<Vec<_>>();
-    Ok(json!(folders))
+    let folders = connection.list(None, Some("*"))?;
+    let mut result = Vec::new();
+    for folder in folders.iter() {
+        let name = folder.name();
+        let attributes = folder
+            .attributes()
+            .iter()
+            .map(|attribute| match attribute {
+                NameAttribute::Custom(value) => value.to_string(),
+                system => format!("{system:?}"),
+            })
+            .collect::<Vec<_>>();
+        let selectable = !attributes.iter().any(|value| {
+            let flag = value.trim_start_matches('\\');
+            flag.eq_ignore_ascii_case("noselect") || flag.eq_ignore_ascii_case("nonexistent")
+        });
+        let mut entry = json!({ "name": name, "attributes": attributes });
+        if check_status && selectable && !name.eq_ignore_ascii_case("INBOX") {
+            // imap 2.x delivers solicited STATUS data via unsolicited_responses.
+            match connection.status(name, "(MESSAGES UIDNEXT UIDVALIDITY UNSEEN)") {
+                Ok(_) => {
+                    for response in connection.unsolicited_responses.try_iter() {
+                        if let UnsolicitedResponse::Status {
+                            mailbox,
+                            attributes,
+                        } = response
+                            && mailbox == name
+                        {
+                            entry["syncState"] = json!(folder_sync_state(&attributes));
+                        }
+                    }
+                }
+                Err(imap::Error::No(_) | imap::Error::Bad(_)) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        result.push(entry);
+    }
+    Ok(json!(result))
+}
+
+fn folder_sync_state(attributes: &[StatusAttribute]) -> Option<[u32; 4]> {
+    let mut state = [None; 4];
+    for attribute in attributes {
+        match *attribute {
+            StatusAttribute::Messages(count) => state[0] = Some(count),
+            StatusAttribute::UidNext(next) => state[1] = Some(next),
+            StatusAttribute::UidValidity(validity) => state[2] = Some(validity),
+            StatusAttribute::Unseen(unread) => state[3] = Some(unread),
+            _ => {}
+        }
+    }
+    Some([state[0]?, state[1]?, state[2]?, state[3]?])
 }
 
 const PREVIEW_LIMIT: usize = 98_304;

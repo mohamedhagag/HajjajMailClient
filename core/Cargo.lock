@@ -472,7 +472,7 @@ dependencies = [
 
 [[package]]
 name = "hajjaj-core"
-version = "0.5.44"
+version = "0.5.45"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

@@ -10,10 +10,10 @@ Download Hajjaj Mail from [GitHub Releases](https://github.com/mohamedhagag/Hajj
 
 | Platform | Download | How to open |
 | --- | --- | --- |
-| Linux x86-64 | [v0.5.44 AppImage](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.44/Hajjaj-Mail-0.5.44-x86_64.AppImage) | Make it executable in your file manager, then open it. |
-| Windows x64 | [v0.5.44 Setup EXE](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.44/Hajjaj-Mail-0.5.44-x64-Setup.exe) | Run it once to install and launch Hajjaj Mail and create shortcuts. |
-| macOS Apple Silicon | [v0.5.44 ARM64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.44/Hajjaj-Mail-0.5.44-macOS-arm64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
-| macOS Intel | [v0.5.44 x64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.44/Hajjaj-Mail-0.5.44-macOS-x64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
+| Linux x86-64 | [v0.5.45 AppImage](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.45/Hajjaj-Mail-0.5.45-x86_64.AppImage) | Make it executable in your file manager, then open it. |
+| Windows x64 | [v0.5.45 Setup EXE](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.45/Hajjaj-Mail-0.5.45-x64-Setup.exe) | Run it once to install and launch Hajjaj Mail and create shortcuts. |
+| macOS Apple Silicon | [v0.5.45 ARM64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.45/Hajjaj-Mail-0.5.45-macOS-arm64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
+| macOS Intel | [v0.5.45 x64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.45/Hajjaj-Mail-0.5.45-macOS-x64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
 
 These downloads use hosted Gmail sign-in. You don’t need to create or enter an OAuth client ID. The [build guide](docs/builds.md) covers packaging for Windows, Linux, and macOS.
 
@@ -41,6 +41,8 @@ Open **Settings → Accounts → Add account** and choose your provider.
 To set a signature, open an account under **Settings → Accounts**. Format it in **Visual**, use **Insert logo** to embed an image from your computer, or switch to **HTML** to paste or edit markup. The composer shows the signature for the selected **From** address. Leave the plain-text field blank to generate a text version from the formatted signature.
 
 Mailing list messages with unsubscribe headers show **Unsubscribe** beside the sender details. Choose a browser page, review an unsubscribe email draft, or send a one-click request when the message supports it and its DKIM signature can be verified.
+
+Hajjaj Mail uses IMAP IDLE for Inbox and checks other selectable folders in the background every minute, including while the window is hidden in the tray. Messages delivered by server-side filters appear in their folder and can trigger notifications there.
 
 In **Settings → Appearance → Mail layout**, choose **Split view**, **Wide inbox** for compact rows and a separate reader, or **Reading desk** for a command bar above the list and reader.
 

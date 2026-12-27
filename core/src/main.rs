@@ -45,7 +45,11 @@ fn run(input: &Value) -> Result<Value> {
         return mail::send(account, password, &input["draft"]);
     }
     if command == "folders" {
-        return mail::folders(account, password);
+        return mail::folders(
+            account,
+            password,
+            input["checkStatus"].as_bool().unwrap_or(false),
+        );
     }
     let mut db = Connection::open(required(input, "db")?)?;
     db.busy_timeout(std::time::Duration::from_secs(5))?;
