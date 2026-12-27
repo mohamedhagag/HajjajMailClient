@@ -42,6 +42,7 @@ import {
 } from "./data";
 
 const SignatureEditor = lazy(() => import("./signature-editor").then(({ SignatureEditor }) => ({ default: SignatureEditor })));
+export type MailLayout = "split" | "wide" | "desk";
 
 const sections = [
   { id: "accounts", label: "Accounts", icon: UsersRound },
@@ -117,6 +118,8 @@ type SettingsProps = {
   setDefaultFontSize: (size: number) => void;
   workspaceIconsOnly: boolean;
   setWorkspaceIconsOnly: (enabled: boolean) => void;
+  mailLayout: MailLayout;
+  setMailLayout: (layout: MailLayout) => void;
   accentColor: string;
   setAccentColor: (color: string) => void;
   backgroundColor: string;
@@ -202,6 +205,30 @@ export function SettingsDialog(props: SettingsProps) {
                   </button>
                 ))}
               </div>
+              <fieldset className="mail-layout-choices">
+                <legend>Mail layout</legend>
+                <div>
+                  {([
+                    { id: "split", label: "Split view", detail: "Message list and reader side by side" },
+                    { id: "wide", label: "Wide inbox", detail: "Compact rows with a separate reading view" },
+                    { id: "desk", label: "Reading desk", detail: "Command bar above the list and reader" },
+                  ] as const).map(({ id, label, detail }) => (
+                    <label key={id} className="mail-layout-choice">
+                      <input
+                        type="radio"
+                        name="mail-layout"
+                        checked={props.mailLayout === id}
+                        onChange={() => props.setMailLayout(id)}
+                      />
+                      <span className={`mail-layout-preview mail-layout-preview-${id}`} aria-hidden="true">
+                        <span /><span /><span />
+                      </span>
+                      <strong>{label}</strong>
+                      <small>{detail}</small>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
               <fieldset className="accent-choices">
                 <legend>Accent color</legend>
                 <div className="accent-swatches">

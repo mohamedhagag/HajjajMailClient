@@ -108,7 +108,7 @@ import {
   type Meeting,
   type ResponseStatus,
 } from "./invitations";
-import { SettingsDialog } from "./settings";
+import { SettingsDialog, type MailLayout } from "./settings";
 import { ComposerWindow } from "./composer-window";
 import { composedHtml, composerFontSize } from "./composer-font-size";
 import { draftSignature, embedSignatureImages } from "./signature";
@@ -201,6 +201,11 @@ function App() {
   const [workspaceIconsOnly, setWorkspaceIconsOnly] = useState(() =>
     stored("workspaceIconsOnly", false),
   );
+  const [mailLayout, setMailLayout] = useState<MailLayout>(() => {
+    const layout = stored<string>("mailLayout", "");
+    return layout === "wide" || layout === "desk" ? layout : "split";
+  });
+  useEffect(() => persist("mailLayout", mailLayout), [mailLayout]);
   const [sidebarPreference, setSidebarPreference] = useState(() =>
     stored<boolean | null>("sidebarCollapsed", null),
   );
@@ -381,6 +386,8 @@ function App() {
   const [more, setMore] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const listScroll = useRef(0);
+  const readerBack = useRef<HTMLButtonElement>(null);
   const mailSyncLock = useRef(false);
   const pendingInboxSyncs = useRef(new Map<string, Account>());
   const initializedInboxes = useRef(new Map<string, Set<string>>());
@@ -497,6 +504,10 @@ function App() {
   const maxPage = Math.max(0, Math.ceil(visible.length / 50) - 1);
   const currentPage = Math.min(page, maxPage);
   const rows = visible.slice(currentPage * 50, currentPage * 50 + 50);
+  const showingInbox = view === "mail" && folder !== "Outbox";
+  const wideInbox = showingInbox && mailLayout === "wide";
+  const deskInbox = showingInbox && mailLayout === "desk";
+  const deskToolbar = deskInbox && !narrowSidebar;
   const message = selected
     ? (base.find((item) => item.id === selected) ?? null)
     : (rows[0] ?? null);
@@ -1334,20 +1345,34 @@ function App() {
     );
   });
   useEffect(() => {
-    if (view === "mail" && message?.uid && message.unsubscribe === undefined)
+    if (view === "mail" && (!wideInbox || narrowReader) && message?.uid && message.unsubscribe === undefined)
       loadUnsubscribeHeaders(message);
-  }, [view, message?.id, message?.uid, message?.unsubscribe]);
+  }, [view, wideInbox, narrowReader, message?.id, message?.uid, message?.unsubscribe]);
   useEffect(() => {
     const item = message;
     if (view !== "mail" || !needsMessageContent || !item?.accountId) return;
     const media = window.matchMedia("(max-width: 720px)");
     const loadIfVisible = () => {
-      if (!media.matches || narrowReader) void expandMessage(item);
+      if ((!wideInbox && !media.matches) || narrowReader) void expandMessage(item);
     };
     loadIfVisible();
     media.addEventListener("change", loadIfVisible);
     return () => media.removeEventListener("change", loadIfVisible);
-  }, [view, narrowReader, message?.id, needsMessageContent]);
+  }, [view, wideInbox, narrowReader, message?.id, needsMessageContent]);
+  function backToMessages() {
+    setNarrowReader(false);
+    if (!wideInbox) return;
+    requestAnimationFrame(() => {
+      const rows = list.current;
+      if (!rows) return;
+      rows.scrollTop = listScroll.current;
+      const visibleTop = rows.getBoundingClientRect().top;
+      const restore = rows.querySelector<HTMLButtonElement>('[aria-current="true"]') ??
+        Array.from(rows.querySelectorAll<HTMLButtonElement>(".mail-open"))
+          .find((button) => button.getBoundingClientRect().bottom > visibleTop);
+      (restore ?? rows).focus({ preventScroll: true });
+    });
+  }
   function openMessage(item: Message) {
     if (item.folder === "Drafts") {
       const saved = drafts.find((value) => value.id === item.id);
@@ -1364,6 +1389,10 @@ function App() {
         setDraftId(saved.id);
       }
       return;
+    }
+    if (wideInbox && !narrowReader) {
+      listScroll.current = list.current?.scrollTop ?? 0;
+      requestAnimationFrame(() => readerBack.current?.focus());
     }
     setSelected(item.id);
     setNarrowReader(true);
@@ -1881,11 +1910,13 @@ function App() {
         return;
       }
       if (pressed === "escape") {
-        if (query) {
+        if (wideInbox && narrowReader && !more) {
+          backToMessages();
+        } else if (query) {
           setQuery("");
           search.current?.blur();
         } else if (more) setMore(false);
-        else setNarrowReader(false);
+        else backToMessages();
         return;
       }
       if (
@@ -1915,11 +1946,12 @@ function App() {
         );
         setSelected(visible[next].id);
         setPage(Math.floor(next / 50));
-        requestAnimationFrame(() =>
-          list.current
-            ?.querySelector("[aria-current=true]")
-            ?.scrollIntoView({ block: "nearest" }),
-        );
+        requestAnimationFrame(() => {
+          if (wideInbox && narrowReader) return;
+          const row = list.current?.querySelector<HTMLElement>("[aria-current=true]");
+          row?.scrollIntoView({ block: "nearest" });
+          if (wideInbox) row?.focus({ preventScroll: true });
+        });
       } else if (message) {
         if (pressed === "enter") {
           event.preventDefault();
@@ -1960,8 +1992,96 @@ function App() {
     void desktop?.titleBarAction(action).catch((reason) => feedback(describeError(reason)));
   }
 
+  const readerActions = message && message.folder !== "Drafts" && (
+    <div className="reader-actions">
+      <Tool
+        label="Reply (R)"
+        shortcut="R"
+        onClick={() => reply(message, "reply")}
+      >
+        <Reply size={17} />
+      </Tool>
+      <Tool
+        label="Reply all (A)"
+        shortcut="A"
+        onClick={() => reply(message, "all")}
+      >
+        <ReplyAll size={17} />
+      </Tool>
+      <Tool
+        label="Forward (F)"
+        shortcut="F"
+        onClick={() => reply(message, "forward")}
+      >
+        <Forward size={17} />
+      </Tool>
+      <div className="toolbar-rule" />
+
+      <Tool
+        label="Archive (E)"
+        onClick={() => void move(message, "Archive")}
+      >
+        <Archive size={17} />
+      </Tool>
+      <Tool
+        label="Move to trash (Delete)"
+        onClick={() => void move(message, "Trash")}
+      >
+        <Trash2 size={17} />
+      </Tool>
+      <Tool
+        label={
+          message.read
+            ? "Mark as unread (U)"
+            : "Mark as read (U)"
+        }
+        onClick={() => void flag(message, "read")}
+      >
+        {message.read ? (
+          <Mail size={17} />
+        ) : (
+          <MailOpen size={17} />
+        )}
+      </Tool>
+      <div className="toolbar-rule" />
+      <Tool
+        label={
+          message.starred ? "Remove star (S)" : "Star (S)"
+        }
+        active={message.starred}
+        onClick={() => void flag(message, "starred")}
+      >
+        <Star
+          size={17}
+          fill={message.starred ? "currentColor" : "none"}
+        />
+      </Tool>
+      <div className="more-holder">
+        <Tool
+          label="More message actions"
+          onClick={() => setMore(!more)}
+        >
+          <Ellipsis size={21} />
+        </Tool>
+        {more && (
+          <div className="popover">
+            <button
+              onClick={() => addItem(undefined, message)}
+            >
+              <ClipboardPlus size={17} />
+              Create task
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
   return (
-    <div className={`shell ${narrowReader ? "reading" : ""}`}>
+    <div
+      className={`shell ${narrowReader && (!wideInbox || message) ? "reading" : ""}`}
+      data-mail-layout={showingInbox ? mailLayout : undefined}
+    >
       <header className="topbar" data-title-bar={titleBar?.mode}>
         <button
           className="brand"
@@ -1986,10 +2106,14 @@ function App() {
               setQuery(e.target.value);
               setPage(0);
               setSelected(null);
+              if (wideInbox) setNarrowReader(false);
             }}
           />
           {query ? (
-            <Tool label="Clear search" onClick={() => setQuery("")}>
+            <Tool label="Clear search" onClick={() => {
+              setQuery("");
+              if (wideInbox) setNarrowReader(false);
+            }}>
               <X size={14} />
             </Tool>
           ) : (
@@ -2055,7 +2179,7 @@ function App() {
           )}
         </div>
       </header>
-      <div className={`workspace${sidebarCollapsed ? " sidebar-folded" : ""}`}>
+      <div className={`workspace${sidebarCollapsed ? " sidebar-folded" : ""}${deskToolbar ? " desk-command-layout" : ""}`}>
         <aside id="mail-sidebar" className="sidebar" aria-label="Mail folders">
           <div className="sidebar-controls">
             <button
@@ -2104,15 +2228,12 @@ function App() {
             </span>
             {!sidebarCollapsed && <ChevronDown size={14} />}
           </button>
-          <button
-            className="compose-button"
-            title="Compose"
-            aria-label="Compose"
-            onClick={() => openComposer()}
-          >
-            <PencilLine size={18} />
-            <span>Compose</span>
-          </button>
+          {!deskToolbar && (
+            <button className="compose-button" title="Compose" aria-label="Compose" onClick={() => openComposer()}>
+              <PencilLine size={18} />
+              <span>Compose</span>
+            </button>
+          )}
           <div className="nav-caption">
             <span>Mailbox</span>
           </div>
@@ -2233,13 +2354,27 @@ function App() {
           />
         ) : (
           <>
+            {deskToolbar && (
+              <div className="desk-commands" role="group" aria-label="Mail commands">
+                <button type="button" className="primary" onClick={() => openComposer()}>
+                  <PencilLine size={16} /> New message
+                </button>
+                <Tool label="Sync mail" onClick={() => void sync(true)}>
+                  <RefreshCw size={17} className={syncing ? "spin" : ""} />
+                </Tool>
+                {readerActions && <span className="toolbar-rule" aria-hidden="true" />}
+                {readerActions}
+              </div>
+            )}
             <section className="message-list">
               <div className="list-head">
                 <div className="list-title">
                   <h1>{labels[folder] || folder}</h1>
-                  <Tool label="Sync mail" onClick={() => void sync(true)}>
-                    <RefreshCw size={17} className={syncing ? "spin" : ""} />
-                  </Tool>
+                  {!deskToolbar && (
+                    <Tool label="Sync mail" onClick={() => void sync(true)}>
+                      <RefreshCw size={17} className={syncing ? "spin" : ""} />
+                    </Tool>
+                  )}
                 </div>
                 <div className="list-meta">
                   {visible.length}{" "}
@@ -2289,7 +2424,7 @@ function App() {
                   </select>
                 )}
               </div>
-              <div ref={list} className="mail-rows" aria-label="Messages">
+              <div ref={list} className="mail-rows" aria-label="Messages" tabIndex={wideInbox ? -1 : undefined}>
                 {rows.length === 0 ? (
                   <Empty
                     title={
@@ -2331,6 +2466,18 @@ function App() {
                               day: "numeric",
                             })
                     );
+                    const star = item.folder !== "Drafts" && (
+                      <button
+                        type="button"
+                        className={`row-star ${item.starred ? "starred" : ""}`}
+                        title={item.starred ? "Remove star" : "Star message"}
+                        aria-label={item.starred ? "Remove star" : "Star message"}
+                        aria-pressed={item.starred}
+                        onClick={() => void flag(item, "starred")}
+                      >
+                        <Star size={14} fill={item.starred ? "currentColor" : "none"} />
+                      </button>
+                    );
                     return (
                       <div className="row-group" key={item.id}>
                         {group && (
@@ -2358,12 +2505,13 @@ function App() {
                             )
                           }
                         >
+                          {wideInbox && star}
                           <button
                             className="mail-open"
                             aria-current={current ? "true" : undefined}
                             onClick={() => openMessage(item)}
                           >
-                            <Avatar name={item.from} size={35} />
+                            {!wideInbox && <Avatar name={item.from} size={35} />}
                             <span className="mail-summary">
                               <span className="row-top">
                                 <strong>
@@ -2373,32 +2521,22 @@ function App() {
                                 </strong>
                                 <time>{messageTime(item.date)}</time>
                               </span>
-                              <span className="row-subject">
-                                {item.subject}
-                              </span>
-                              <span className="row-preview">
-                                {item.preview}
+                              <span className="row-copy">
+                                <span className="row-subject">{item.subject}</span>
+                                <span className="row-preview">{item.preview}</span>
                               </span>
                             </span>
                           </button>
-                          {item.folder !== "Drafts" && (
-                            <button
-                              type="button"
-                              className={`row-star ${item.starred ? "starred" : ""}`}
-                              title={
-                                item.starred ? "Remove star" : "Star message"
-                              }
-                              aria-label={
-                                item.starred ? "Remove star" : "Star message"
-                              }
-                              aria-pressed={item.starred}
-                              onClick={() => void flag(item, "starred")}
-                            >
-                              <Star
-                                size={14}
-                                fill={item.starred ? "currentColor" : "none"}
-                              />
-                            </button>
+                          {!wideInbox && star}
+                          {wideInbox && item.folder !== "Drafts" && (
+                            <div className="row-quick-actions" role="group" aria-label="Quick message actions">
+                              <Tool label={item.read ? "Mark as unread" : "Mark as read"} onClick={() => void flag(item, "read")}>
+                                {item.read ? <Mail size={15} /> : <MailOpen size={15} />}
+                              </Tool>
+                              <Tool label="Archive message" onClick={() => void move(item, "Archive")}>
+                                <Archive size={15} />
+                              </Tool>
+                            </div>
                           )}
                         </div>
                       </div>
@@ -2456,110 +2594,31 @@ function App() {
                   <ChevronRight size={17} />
                 </Tool>
               </footer>
-              <MessageListDivider />
+              {!wideInbox && <MessageListDivider />}
             </section>
             <section className="reader" aria-label="Reading pane">
-              {message ? (
+              {message && (!wideInbox || narrowReader) ? (
                 <>
                   <div className="reader-toolbar">
                     <div className="reader-nav">
                       <span className="mobile-back">
-                        <Tool
-                          label="Back to messages"
-                          onClick={() => setNarrowReader(false)}
+                        <button
+                          ref={readerBack}
+                          type="button"
+                          className="tool"
+                          title="Back to messages"
+                          aria-label="Back to messages"
+                          onClick={backToMessages}
                         >
                           <ArrowLeft size={20} />
-                        </Tool>
+                        </button>
                       </span>
                       <Inbox size={17} />
                       <span>{labels[folder] || folder}</span>
                       <ChevronRight size={13} />
                       <span className="crumb-label">Message</span>
                     </div>
-                    {message.folder !== "Drafts" && (
-                      <div className="reader-actions">
-                        <Tool
-                          label="Reply (R)"
-                          shortcut="R"
-                          onClick={() => reply(message, "reply")}
-                        >
-                          <Reply size={17} />
-                        </Tool>
-                        <Tool
-                          label="Reply all (A)"
-                          shortcut="A"
-                          onClick={() => reply(message, "all")}
-                        >
-                          <ReplyAll size={17} />
-                        </Tool>
-                        <Tool
-                          label="Forward (F)"
-                          shortcut="F"
-                          onClick={() => reply(message, "forward")}
-                        >
-                          <Forward size={17} />
-                        </Tool>
-                        <div className="toolbar-rule" />
-
-                        <Tool
-                          label="Archive (E)"
-                          onClick={() => void move(message, "Archive")}
-                        >
-                          <Archive size={17} />
-                        </Tool>
-                        <Tool
-                          label="Move to trash (Delete)"
-                          onClick={() => void move(message, "Trash")}
-                        >
-                          <Trash2 size={17} />
-                        </Tool>
-                        <Tool
-                          label={
-                            message.read
-                              ? "Mark as unread (U)"
-                              : "Mark as read (U)"
-                          }
-                          onClick={() => void flag(message, "read")}
-                        >
-                          {message.read ? (
-                            <Mail size={17} />
-                          ) : (
-                            <MailOpen size={17} />
-                          )}
-                        </Tool>
-                        <div className="toolbar-rule" />
-                        <Tool
-                          label={
-                            message.starred ? "Remove star (S)" : "Star (S)"
-                          }
-                          active={message.starred}
-                          onClick={() => void flag(message, "starred")}
-                        >
-                          <Star
-                            size={17}
-                            fill={message.starred ? "currentColor" : "none"}
-                          />
-                        </Tool>
-                        <div className="more-holder">
-                          <Tool
-                            label="More message actions"
-                            onClick={() => setMore(!more)}
-                          >
-                            <Ellipsis size={21} />
-                          </Tool>
-                          {more && (
-                            <div className="popover">
-                              <button
-                                onClick={() => addItem(undefined, message)}
-                              >
-                                <ClipboardPlus size={17} />
-                                Create task
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    )}
+                    {!deskToolbar && readerActions}
                   </div>
                   <div className="reader-scroll" key={message.id}>
                     <article
@@ -2827,6 +2886,11 @@ function App() {
           setDefaultFontSize={setDefaultFontSize}
           workspaceIconsOnly={workspaceIconsOnly}
           setWorkspaceIconsOnly={setWorkspaceIconsOnly}
+          mailLayout={mailLayout}
+          setMailLayout={(layout) => {
+            setMailLayout(layout);
+            setNarrowReader(false);
+          }}
           accentColor={accentColor}
           setAccentColor={setAccentColor}
           backgroundColor={backgroundColor}
