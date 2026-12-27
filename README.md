@@ -12,10 +12,12 @@ Download Hajjaj Mail from [GitHub Releases](https://github.com/mohamedhagag/Hajj
 | --- | --- | --- |
 | Linux x86-64 | [v0.5.44 AppImage](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.44/Hajjaj-Mail-0.5.44-x86_64.AppImage) | Make it executable in your file manager, then open it. |
 | Windows x64 | [v0.5.44 Setup EXE](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.44/Hajjaj-Mail-0.5.44-x64-Setup.exe) | Run it once to install and launch Hajjaj Mail and create shortcuts. |
+| macOS Apple Silicon | [v0.5.44 ARM64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.44/Hajjaj-Mail-0.5.44-macOS-arm64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
+| macOS Intel | [v0.5.44 x64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.44/Hajjaj-Mail-0.5.44-macOS-x64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
 
 These downloads use hosted Gmail sign-in. You don’t need to create or enter an OAuth client ID. The [build guide](docs/builds.md) covers packaging for Windows, Linux, and macOS.
 
-In builds with automatic updates, Hajjaj Mail checks GitHub Releases in the background and downloads matching updates. Open **Settings → About** to see the build version, check manually, or restart when an update is ready.
+On Windows and Linux, Hajjaj Mail checks GitHub Releases in the background and downloads matching updates. Open **Settings → About** to see the build version, check manually, or restart when an update is ready. macOS builds use ad-hoc signing and receive updates through manual downloads from GitHub Releases.
 
 Use Node.js 22.12+ and a stable Rust toolchain. You may need the OpenSSL development package and `pkg-config` on Linux.
 

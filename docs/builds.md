@@ -1,6 +1,6 @@
 # Desktop builds
 
-See the [download table](../README.md#run) for the Linux x86-64 AppImage and Windows x64 Setup EXE. Build from source for other formats.
+See the [download table](../README.md#run) for the Linux x86-64 AppImage, Windows x64 Setup EXE, and macOS disk images for Apple Silicon and Intel.
 
 | Platform | Format | Build command |
 | --- | --- | --- |
@@ -31,6 +31,8 @@ npm run package:release
 ```
 
 ## macOS
+
+Choose the disk image for your Mac's processor. The published disk images are ad-hoc signed and have not been notarized by Apple.
 
 Build on a Mac with the Xcode command-line tools installed. `npm run package:release` produces an unpacked `.app` bundle. Sign and notarize it for distribution. [Electron signing guide](https://www.electronjs.org/docs/latest/tutorial/code-signing)
 
