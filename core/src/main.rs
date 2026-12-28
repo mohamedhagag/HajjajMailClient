@@ -5,7 +5,7 @@ mod outbox;
 mod unsubscribe;
 
 use anyhow::{Context, Result, bail};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use std::io::{self, Read, Write};
 
@@ -16,18 +16,49 @@ fn required<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
         .with_context(|| format!("{key} is required"))
 }
 
-fn cache(db: &Connection, account: &str, folder: &str) -> Result<Value> {
-    let mut statement = db.prepare(
-        "SELECT CASE WHEN json_type(data, '$.inlineImages') = 'object'
+/// A cached message without its inline images, which are loaded when it is opened.
+const LISTED: &str = "CASE WHEN json_type(data, '$.inlineImages') = 'object'
                      THEN json_remove(json_set(data, '$.inlineImagesCached', json('true')), '$.inlineImages')
-                     ELSE data END
-          FROM messages WHERE account=?1 AND folder=?2 ORDER BY uid DESC LIMIT 500",
-    )?;
+                     ELSE data END";
+
+fn cache(db: &Connection, account: &str, folder: &str) -> Result<Value> {
+    let mut statement = db.prepare(&format!(
+        "SELECT {LISTED} FROM messages
+          WHERE account=?1 AND folder=?2 AND json_extract(data, '$.found') IS NULL
+          ORDER BY uid DESC LIMIT 500"
+    ))?;
     let rows = statement.query_map(params![account, folder], |row| row.get::<_, String>(0))?;
     let messages = rows
         .map(|row| Ok(serde_json::from_str::<Value>(&row?)?))
         .collect::<Result<Vec<_>>>()?;
     Ok(json!(messages))
+}
+
+/// Saves messages and drops those from an earlier generation of the folder.
+fn save(
+    db: &Connection,
+    account: &str,
+    folder: &str,
+    validity: u32,
+    messages: &[Value],
+) -> Result<()> {
+    db.execute(
+        "DELETE FROM messages WHERE account=?1 AND folder=?2 AND validity<>?3",
+        params![account, folder, validity],
+    )?;
+    for message in messages {
+        db.execute(
+            "INSERT OR REPLACE INTO messages VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                account,
+                folder,
+                message["uid"].as_i64(),
+                validity,
+                message.to_string()
+            ],
+        )?;
+    }
+    Ok(())
 }
 
 fn run(input: &Value, reusable: &mut mail::Reusable) -> Result<Value> {
@@ -88,10 +119,7 @@ fn run(input: &Value, reusable: &mut mail::Reusable) -> Result<Value> {
                     mail::sync(connection, account, folder, &db, limit).await
                 })?;
             let transaction = db.transaction()?;
-            transaction.execute(
-                "DELETE FROM messages WHERE account=?1 AND folder=?2 AND validity<>?3",
-                params![id, folder, validity],
-            )?;
+            save(&transaction, id, folder, validity, &messages)?;
             let cached_uids = {
                 let mut statement = transaction
                     .prepare("SELECT uid FROM messages WHERE account=?1 AND folder=?2")?;
@@ -107,20 +135,37 @@ fn run(input: &Value, reusable: &mut mail::Reusable) -> Result<Value> {
                     )?;
                 }
             }
-            for message in messages {
-                transaction.execute(
-                    "INSERT OR REPLACE INTO messages VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![
-                        id,
-                        folder,
-                        message["uid"].as_i64(),
-                        validity,
-                        message.to_string()
-                    ],
-                )?;
-            }
             transaction.commit()?;
             cache(&db, id, folder)
+        }
+        "search" => {
+            let text = required(input, "query")?;
+            let matches = reusable.with(account, password, async |connection| {
+                flush_flags(&db, connection, id, folder).await?;
+                mail::find(connection, account, folder, &db, text, 100).await
+            })?;
+            let transaction = db.transaction()?;
+            save(
+                &transaction,
+                id,
+                folder,
+                matches.validity,
+                &matches.messages,
+            )?;
+            transaction.commit()?;
+            let mut statement = db.prepare(&format!(
+                "SELECT {LISTED} FROM messages WHERE account=?1 AND folder=?2 AND uid=?3"
+            ))?;
+            let mut messages = Vec::new();
+            for uid in &matches.uids {
+                let row = statement
+                    .query_row(params![id, folder, uid], |row| row.get::<_, String>(0))
+                    .optional()?;
+                if let Some(data) = row {
+                    messages.push(serde_json::from_str::<Value>(&data)?);
+                }
+            }
+            Ok(json!({ "messages": messages, "total": matches.total }))
         }
         "mark_all_read" => {
             reusable.with(account, password, async |connection| {

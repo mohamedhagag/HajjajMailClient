@@ -7,16 +7,27 @@ export function composerFontSize(value: unknown, fallback = defaultComposerFontS
   return typeof value === "number" && fontSizes.includes(value) ? value : fallback;
 }
 
+export const interfaceFontSizes = [12, 13, 14, 15, 16, 18];
+export const defaultInterfaceFontSize = 14;
+
+export function interfaceFontSize(value: unknown) {
+  return typeof value === "number" && interfaceFontSizes.includes(value)
+    ? value
+    : defaultInterfaceFontSize;
+}
+
 export function FontSizeSelect({
   id,
   label,
   value,
   onChange,
+  sizes = fontSizes,
 }: {
   id?: string;
   label: string;
   value: number;
   onChange: (size: number) => void;
+  sizes?: number[];
 }) {
   return (
     <select
@@ -27,7 +38,7 @@ export function FontSizeSelect({
       value={value}
       onChange={(event) => onChange(Number(event.target.value))}
     >
-      {fontSizes.map((size) => (
+      {sizes.map((size) => (
         <option key={size} value={size}>
           {size} px
         </option>

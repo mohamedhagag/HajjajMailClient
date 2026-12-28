@@ -87,6 +87,7 @@ const operations = new Set([
   "cache_inline_images",
   "purge",
   "sync",
+  "search",
   "flag",
   "move",
   "empty",

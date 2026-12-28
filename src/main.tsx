@@ -120,7 +120,12 @@ import {
 } from "./invitations";
 import { SettingsDialog, type MailLayout } from "./settings";
 import { ComposerWindow } from "./composer-window";
-import { composedHtml, composerFontSize } from "./composer-font-size";
+import {
+  composedHtml,
+  composerFontSize,
+  defaultInterfaceFontSize,
+  interfaceFontSize,
+} from "./composer-font-size";
 import { draftSignature, embedSignatureImages } from "./signature";
 import { Outbox } from "./outbox";
 import { UnsubscribeDialog } from "./unsubscribe-dialog";
@@ -185,14 +190,21 @@ const stylesFor = (name: string) =>
 const folderSyncInterval = 60_000;
 const folderFullRefreshInterval = 10 * folderSyncInterval;
 const messageSortOptions = {
-  newest: "Newest first",
-  oldest: "Oldest first",
+  newest: "Newest",
+  oldest: "Oldest",
   senderAsc: "Sender A–Z",
   senderDesc: "Sender Z–A",
   subjectAsc: "Subject A–Z",
   subjectDesc: "Subject Z–A",
 } as const;
 type MessageSort = keyof typeof messageSortOptions;
+/** Messages the mail server found, including older ones that are not in the synced list. */
+type ServerSearch = {
+  text: string;
+  found: Record<string, Message[]>;
+  status: "searching" | "done" | "failed";
+  limited: boolean;
+};
 const messageCollator = new Intl.Collator(undefined, {
   sensitivity: "base",
   numeric: true,
@@ -254,6 +266,16 @@ function App() {
       setUpdate(await desktop.updateStatus().catch(() => null));
     }
   }
+  const [uiFontSize, setUiFontSize] = useState(() =>
+    interfaceFontSize(stored("interfaceFontSize", null)),
+  );
+  useLayoutEffect(() => {
+    document.documentElement.style.setProperty(
+      "--font-scale",
+      String(uiFontSize / defaultInterfaceFontSize),
+    );
+    persist("interfaceFontSize", uiFontSize);
+  }, [uiFontSize]);
   const [defaultFontSize, setDefaultFontSize] = useState(() =>
     composerFontSize(stored("composerFontSize", null)),
   );
@@ -347,6 +369,8 @@ function App() {
   const groupMessagesByDay = messageSort === "newest" || messageSort === "oldest";
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
+  const [serverSearch, setServerSearch] = useState<ServerSearch | null>(null);
+  const searchQueue = useRef(new Map<string, Promise<void>>());
   const [selected, setSelected] = useState<string | null>(null);
   const [narrowReader, setNarrowReader] = useState(false);
   const [drafts, setDrafts] = useState<SavedDraft[]>(legacyDrafts);
@@ -627,23 +651,86 @@ function App() {
         .filter(
           (m) => m.starred && activeAccounts.some((a) => a.id === m.accountId),
         );
-    return activeAccounts.flatMap(
-      (a) => mail[key(a.id, actualFolder(a, folder))] || [],
+    return activeAccounts.flatMap((a) => {
+      const tag = key(a.id, actualFolder(a, folder));
+      const listed = mail[tag] || [];
+      const found = serverSearch?.found[tag];
+      if (!found?.length) return listed;
+      const ids = new Set(listed.map((item) => item.id));
+      return [...listed, ...found.filter((item) => !ids.has(item.id))];
+    });
+  }, [folder, drafts, showDemo, demo, mail, activeAccounts, folders, serverSearch]);
+  const searchableAccounts =
+    desktop && view === "mail" && !["Drafts", "Outbox", "Starred"].includes(folder)
+      ? activeAccounts.map((account) => account.id).join("\n")
+      : "";
+  const searchServer = useEffectEvent(async (text: string, current: () => boolean) => {
+    setServerSearch({ text, found: {}, status: "searching", limited: false });
+    let failed = false;
+    await Promise.all(
+      activeAccounts.map(async (account) => {
+        // Finish one search per account before the next, so typing does not queue many.
+        const previous = searchQueue.current.get(account.id);
+        const job = (async () => {
+          await previous;
+          const target = actualFolder(account, folder);
+          if (!current() || !desktop || !target) return;
+          try {
+            const { messages, total } = await desktop.core<{
+              messages: Message[];
+              total: number;
+            }>("search", account.id, { folder: target, query: text });
+            if (!current()) return;
+            const found = messages.map((item) => ({ ...item, accountId: account.id }));
+            setServerSearch(
+              (state) =>
+                state && {
+                  ...state,
+                  found: { ...state.found, [key(account.id, target)]: found },
+                  limited: state.limited || total > messages.length,
+                },
+            );
+          } catch {
+            failed = true;
+          }
+        })();
+        searchQueue.current.set(account.id, job);
+        await job;
+      }),
     );
-  }, [folder, drafts, showDemo, demo, mail, activeAccounts, folders]);
+    if (current())
+      setServerSearch((state) => state && { ...state, status: failed ? "failed" : "done" });
+  });
+  const searchText = query.trim();
+  useEffect(() => {
+    setServerSearch(null);
+    if (!searchableAccounts || searchText.length < 2) return;
+    let active = true;
+    const timer = setTimeout(() => void searchServer(searchText, () => active), 600);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [searchText, searchableAccounts, folder]);
   const visible = useMemo(() => {
     const needle = deferredQuery.toLowerCase().trim();
+    const matched = new Set(
+      serverSearch?.text.toLowerCase() === needle
+        ? Object.values(serverSearch.found).flatMap((items) => items.map((item) => item.id))
+        : [],
+    );
     return base
       .filter(
         (m) =>
           (filter !== "Unread" || !m.read) &&
           (!needle ||
-            `${m.subject} ${m.from} ${m.address} ${m.body}`
+            matched.has(m.id) ||
+            `${m.subject} ${m.from} ${m.address} ${m.to?.join(" ") ?? ""} ${m.body}`
               .toLowerCase()
               .includes(needle)),
       )
       .sort((a, b) => compareMessages(a, b, messageSort));
-  }, [base, deferredQuery, filter, messageSort]);
+  }, [base, deferredQuery, filter, messageSort, serverSearch]);
   const pickedMessages = useMemo(
     () => visible.filter((item) => picked.has(item.id)),
     [visible, picked],
@@ -1424,7 +1511,7 @@ function App() {
     setPage(0);
     setNarrowReader(false);
     setView("mail");
-    setFilter(name === "INBOX" ? "Unread" : "All messages");
+    setFilter(name === "INBOX" ? "Unread" : "All");
     setQuery("");
     setMore(false);
   }
@@ -1449,11 +1536,13 @@ function App() {
     const tags = new Set(
       items.flatMap((item) => (item.accountId ? [key(item.accountId, item.folder)] : [])),
     );
-    if (tags.size)
-      setMail((current) => ({
-        ...current,
-        ...Object.fromEntries([...tags].map((tag) => [tag, transform(current[tag] || [])])),
-      }));
+    if (!tags.size) return;
+    const apply = (current: Record<string, Message[]>) => ({
+      ...current,
+      ...Object.fromEntries([...tags].map((tag) => [tag, transform(current[tag] || [])])),
+    });
+    setMail(apply);
+    setServerSearch((state) => state && { ...state, found: apply(state.found) });
   }
   const mutateMessage = (item: Message, update: (m: Message) => Message | null) =>
     mutateMessages([item], update);
@@ -1617,6 +1706,10 @@ function App() {
             });
             deleted += result.deleted;
             setMail((current) => ({ ...current, [key(account.id, target)]: [] }));
+            setServerSearch(
+              (state) =>
+                state && { ...state, found: { ...state.found, [key(account.id, target)]: [] } },
+            );
           } catch (reason) {
             failures.push(`${account.email}: ${describeError(reason)}`);
           }
@@ -1642,13 +1735,13 @@ function App() {
         const target = actualFolder(account, name);
         if (!target || !desktop) return;
         await desktop.core("mark_all_read", account.id, { folder: target });
-        setMail((current) => {
-          const tag = key(account.id, target);
-          return {
-            ...current,
-            [tag]: (current[tag] || []).map((item) => (item.read ? item : { ...item, read: true })),
-          };
+        const tag = key(account.id, target);
+        const apply = (current: Record<string, Message[]>) => ({
+          ...current,
+          [tag]: (current[tag] || []).map((item) => (item.read ? item : { ...item, read: true })),
         });
+        setMail(apply);
+        setServerSearch((state) => state && { ...state, found: apply(state.found) });
       }),
     );
     const failed = results.find((result) => result.status === "rejected");
@@ -2914,7 +3007,7 @@ function App() {
                 </div>
               )}
               <div className="tabs mail-tabs">
-                {["All messages", "Unread"].map((value) => (
+                {["All", "Unread"].map((value) => (
                   <button
                     key={value}
                     className={filter === value ? "current" : ""}
@@ -2962,9 +3055,11 @@ function App() {
                     }
                     detail={
                       query
-                        ? "Try a different search."
+                        ? serverSearch?.status === "searching"
+                          ? "Still searching the mail server…"
+                          : "Try a different search."
                         : filter === "Unread"
-                          ? "Choose All messages to see messages you’ve already read."
+                          ? "Choose All to see messages you’ve already read."
                           : folder === "Drafts"
                             ? "Saved drafts appear here."
                             : "Messages in this folder will appear here."
@@ -3090,6 +3185,15 @@ function App() {
                     ? `${currentPage * 50 + 1}–${Math.min((currentPage + 1) * 50, visible.length)} of ${visible.length}`
                     : "0 messages"}
                 </span>
+                {query && serverSearch && (serverSearch.status !== "done" || serverSearch.limited) && (
+                  <span className="search-status" role="status">
+                    {serverSearch.status === "searching"
+                      ? "Searching server…"
+                      : serverSearch.status === "failed"
+                        ? "Couldn’t search server"
+                        : "Newest matches only"}
+                  </span>
+                )}
                 {!showDemo &&
                   !query &&
                   !["Starred", "Drafts"].includes(folder) &&
@@ -3154,9 +3258,15 @@ function App() {
                         </button>
                       </span>
                       <Inbox size={17} />
+                      {messageAccount && (
+                        <span className="crumb-account">
+                          <span title={messageAccount.email}>
+                            {messageAccount.name || messageAccount.email}
+                          </span>
+                          <ChevronRight size={13} />
+                        </span>
+                      )}
                       <span>{folderTitle(folder)}</span>
-                      <ChevronRight size={13} />
-                      <span className="crumb-label">Message</span>
                     </div>
                     {!deskToolbar && readerActions}
                   </div>
@@ -3440,6 +3550,8 @@ function App() {
           setTheme={setTheme}
           titleBar={titleBar}
           setTitleBar={setTitleBar}
+          uiFontSize={uiFontSize}
+          setUiFontSize={setUiFontSize}
           defaultFontSize={defaultFontSize}
           setDefaultFontSize={setDefaultFontSize}
           workspaceIconsOnly={workspaceIconsOnly}

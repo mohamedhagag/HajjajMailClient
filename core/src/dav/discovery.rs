@@ -40,7 +40,7 @@ pub(super) fn discover(input: &Value) -> Result<Value> {
         imap,
         username,
         password,
-        deadline: Instant::now() + Duration::from_secs(8),
+        deadline: Instant::now() + Duration::from_secs(12),
         need_calendar: input["calendar"].as_bool().unwrap_or(true),
         need_contacts: input["contacts"].as_bool().unwrap_or(true),
         found: Mutex::new(Found::default()),
@@ -80,7 +80,8 @@ pub(super) fn discover(input: &Value) -> Result<Value> {
     let explicit_hosts = hosts.len();
     if let Some(domain) = search.imap.domain().and_then(psl::domain_str) {
         for prefix in [
-            "mail", "webmail", "sogo", "zimbra", "dav", "caldav", "carddav", "cloud",
+            "mail", "webmail", "sogo", "zimbra", "dav", "caldav", "carddav", "cloud", "calendar",
+            "contacts",
         ] {
             if let Some(url) = host_url(&format!("{prefix}.{domain}"))
                 && !hosts.contains(&url)
@@ -91,6 +92,26 @@ pub(super) fn discover(input: &Value) -> Result<Value> {
     }
 
     for (index, origin) in hosts.iter().enumerate() {
+        // Hosts for a single service, such as Zoho's, only need their own address checked.
+        let single = origin.domain().and_then(|domain| {
+            if domain.starts_with("calendar.") {
+                Some((search.need_calendar, "caldav"))
+            } else if domain.starts_with("contacts.") {
+                Some((search.need_contacts, "carddav"))
+            } else {
+                None
+            }
+        });
+        if let Some((required, service)) = single.filter(|_| index >= explicit_hosts) {
+            if required {
+                add_candidate(
+                    &mut groups,
+                    origin.join(&format!("/.well-known/{service}"))?,
+                );
+                add_candidate(&mut groups, origin.join(&format!("/{service}/"))?);
+            }
+            continue;
+        }
         let well_known = [
             (search.need_calendar, "/.well-known/caldav"),
             (search.need_contacts, "/.well-known/carddav"),
@@ -195,7 +216,7 @@ impl Search<'_> {
         self.deadline
             .checked_duration_since(Instant::now())
             .filter(|duration| !duration.is_zero())
-            .map(|duration| duration.min(Duration::from_secs(2)))
+            .map(|duration| duration.min(Duration::from_secs(5)))
             .context("DAV discovery timed out")
     }
 

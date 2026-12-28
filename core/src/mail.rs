@@ -389,6 +389,52 @@ async fn search(connection: &mut Connection, query: &str) -> Result<HashSet<u32>
     Ok(results.into_iter().flatten().collect())
 }
 
+/// Finds messages with `text` in the subject, sender, recipients or body.
+async fn search_text(connection: &mut Connection, text: &str) -> Result<HashSet<u32>> {
+    let text: String = text.chars().filter(|ch| !ch.is_control()).collect();
+    let charset = if text.is_ascii() {
+        ""
+    } else {
+        "CHARSET UTF-8 "
+    };
+    let size = text.len();
+    // The text goes in IMAP literals, which carry any language and need no escaping.
+    let id = connection
+        .run_command(format!("UID SEARCH {charset}OR OR OR SUBJECT {{{size}}}"))
+        .await?;
+    let mut keys = ["FROM", "TO", "BODY"].into_iter();
+    let mut left = 4;
+    let mut uids = HashSet::new();
+    while let Some(response) = connection.read_response().await? {
+        match response.parsed() {
+            Response::Continue { .. } if left > 0 => {
+                left -= 1;
+                let next = keys
+                    .next()
+                    .map(|key| format!(" {key} {{{size}}}"))
+                    .unwrap_or_default();
+                connection
+                    .run_command_untagged(format!("{text}{next}"))
+                    .await?;
+            }
+            Response::MailboxData(MailboxDatum::Search(found)) => uids.extend(found),
+            Response::Done {
+                tag,
+                status,
+                outcome,
+            } if *tag == id => {
+                if matches!(status, Status::Ok) {
+                    return Ok(uids);
+                }
+                let reason = outcome.information.as_deref().unwrap_or("no reason given");
+                bail!("The mail server refused the search: {reason}");
+            }
+            _ => {}
+        }
+    }
+    bail!("The mail server closed the connection")
+}
+
 async fn list(connection: &mut Connection) -> Result<Vec<Listed>> {
     request(connection, "LIST \"\" \"*\"", |response| match response {
         Response::MailboxData(MailboxDatum::List(entry)) => Some(Listed {
@@ -526,8 +572,61 @@ pub async fn sync(
         .uid_validity
         .context("Server did not send UIDVALIDITY")?;
     let uids = search(connection, "ALL").await?;
+    let newest = newest(&uids, limit);
+    let messages = refresh(connection, account, folder, db, validity, &newest, false).await?;
+    Ok((validity, uids, messages))
+}
+
+pub struct Matches {
+    pub validity: u32,
+    pub total: usize,
+    pub uids: Vec<u32>,
+    pub messages: Vec<Value>,
+}
+
+/// Searches a whole folder on the server and downloads the newest matches.
+pub async fn find(
+    connection: &mut Connection,
+    account: &Value,
+    folder: &str,
+    db: &rusqlite::Connection,
+    text: &str,
+    limit: usize,
+) -> Result<Matches> {
+    let validity = connection
+        .examine(folder)
+        .await?
+        .uid_validity
+        .context("Server did not send UIDVALIDITY")?;
+    let all = search_text(connection, text).await?;
+    let uids = newest(&all, limit);
+    let messages = refresh(connection, account, folder, db, validity, &uids, true).await?;
+    Ok(Matches {
+        validity,
+        total: all.len(),
+        uids,
+        messages,
+    })
+}
+
+fn newest(uids: &HashSet<u32>, limit: usize) -> Vec<u32> {
     let mut ordered: Vec<_> = uids.iter().copied().collect();
     ordered.sort_unstable_by(|a, b| b.cmp(a));
+    ordered.truncate(limit);
+    ordered
+}
+
+/// Returns the messages that are new to the cache or changed on the server. Messages that only
+/// a search has downloaded are marked `found`, which keeps them out of the folder's own list.
+async fn refresh(
+    connection: &mut Connection,
+    account: &Value,
+    folder: &str,
+    db: &rusqlite::Connection,
+    validity: u32,
+    uids: &[u32],
+    found: bool,
+) -> Result<Vec<Value>> {
     let mut statement =
         db.prepare("SELECT uid,data FROM messages WHERE account=?1 AND folder=?2 AND validity=?3")?;
     let mut cached: HashMap<u32, Value> = statement
@@ -542,7 +641,7 @@ pub async fn sync(
         .collect::<Result<_>>()?;
     let mut messages = Vec::new();
     let mut missing = Vec::new();
-    for batch in ordered[..ordered.len().min(limit)].chunks(100) {
+    for batch in uids.chunks(100) {
         let set = batch
             .iter()
             .map(u32::to_string)
@@ -564,7 +663,11 @@ pub async fn sync(
                         message["truncated"] = json!(true);
                     }
                 }
-                if upgrade || message["read"] != seen || message["starred"] != starred {
+                let listed = !found
+                    && message
+                        .as_object_mut()
+                        .is_some_and(|message| message.remove("found").is_some());
+                if upgrade || listed || message["read"] != seen || message["starred"] != starred {
                     message["read"] = json!(seen);
                     message["starred"] = json!(starred);
                     messages.push(message);
@@ -615,7 +718,7 @@ pub async fn sync(
             let truncated = item.size.map_or(body.len() >= PREVIEW_LIMIT, |size| {
                 size as usize > body.len()
             });
-            messages.push(json!({
+            let mut message = json!({
                 "id": format!("{}:{folder}:{validity}:{uid}", required(account, "id")?),
                 "uid": uid, "folder": folder, "from": sender, "address": address,
                 "to": addresses(message.to()), "cc": addresses(message.cc()), "replyTo": reply_to(&message), "messageId": message.message_id(),
@@ -629,10 +732,14 @@ pub async fn sync(
                 "truncated": truncated,
                 "read": item.seen,
                 "starred": item.starred,
-            }));
+            });
+            if found {
+                message["found"] = json!(true);
+            }
+            messages.push(message);
         }
     }
-    Ok((validity, uids, messages))
+    Ok(messages)
 }
 
 pub async fn store_flag(
@@ -1147,5 +1254,70 @@ mod tests {
         ] {
             assert!(search_with(failure).is_err(), "{failure}");
         }
+    }
+
+    /// Runs a text search against a server that asks for each literal, as RFC 3501 requires.
+    fn text_search(text: &'static str) -> (Vec<String>, Result<HashSet<u32>>) {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+        block_on(async {
+            let (near, far) = tokio::io::duplex(4096);
+            let server = async move {
+                let mut far = BufReader::new(far);
+                far.write_all(b"* OK ready\r\n").await?;
+                let mut keys = Vec::new();
+                loop {
+                    let mut line = String::new();
+                    far.read_line(&mut line).await?;
+                    let tag = line.split(' ').next().unwrap_or_default().to_owned();
+                    if !line.contains("SEARCH") {
+                        far.write_all(format!("{tag} OK done\r\n").as_bytes())
+                            .await?;
+                        continue;
+                    }
+                    while let Some((key, size)) = line.trim_end().rsplit_once('{') {
+                        keys.push(
+                            if keys.is_empty() {
+                                key.split_once(' ').unwrap().1
+                            } else {
+                                key.trim_start()
+                            }
+                            .to_owned(),
+                        );
+                        let mut literal = vec![0; size.trim_end_matches('}').parse()?];
+                        far.write_all(b"+ go on\r\n").await?;
+                        far.read_exact(&mut literal).await?;
+                        assert_eq!(literal, text.as_bytes());
+                        line.clear();
+                        far.read_line(&mut line).await?;
+                    }
+                    far.write_all(format!("* SEARCH 9 12\r\n{tag} OK done\r\n").as_bytes())
+                        .await?;
+                    return Ok::<_, anyhow::Error>(keys);
+                }
+            };
+            let client = async {
+                let mut client = Client::new(with_timeouts(near));
+                greeting(&mut client).await?;
+                let account = json!({ "username": "u" });
+                let mut connection = sign_in(client, &account, "p").await?;
+                search_text(&mut connection, text).await
+            };
+            let (keys, found) = tokio::join!(server, client);
+            Ok((keys?, found))
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn text_searches_cover_the_body_in_any_language() {
+        let (keys, found) = text_search("50% \"off\" {3}");
+        assert_eq!(
+            keys,
+            ["UID SEARCH OR OR OR SUBJECT ", "FROM ", "TO ", "BODY "]
+        );
+        assert_eq!(found.unwrap(), HashSet::from([9, 12]));
+        let (keys, found) = text_search("فاتورة");
+        assert_eq!(keys[0], "UID SEARCH CHARSET UTF-8 OR OR OR SUBJECT ");
+        assert_eq!(found.unwrap().len(), 2);
     }
 }

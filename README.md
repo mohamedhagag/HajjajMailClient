@@ -10,10 +10,10 @@ Download Hajjaj Mail from [GitHub Releases](https://github.com/mohamedhagag/Hajj
 
 | Platform | Download | How to open |
 | --- | --- | --- |
-| Linux x86-64 | [v0.5.51 AppImage](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.51/Hajjaj-Mail-0.5.51-x86_64.AppImage) | Make it executable in your file manager, then open it. |
-| Windows x64 | [v0.5.51 Setup EXE](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.51/Hajjaj-Mail-0.5.51-x64-Setup.exe) | Run it, choose a folder, and finish setup. You don’t need an administrator account. |
-| macOS Apple Silicon | [v0.5.51 ARM64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.51/Hajjaj-Mail-0.5.51-macOS-arm64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
-| macOS Intel | [v0.5.51 x64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.51/Hajjaj-Mail-0.5.51-macOS-x64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
+| Linux x86-64 | [v0.5.52 AppImage](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.52/Hajjaj-Mail-0.5.52-x86_64.AppImage) | Make it executable in your file manager, then open it. |
+| Windows x64 | [v0.5.52 Setup EXE](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.52/Hajjaj-Mail-0.5.52-x64-Setup.exe) | Run it, choose a folder, and finish setup. You don’t need an administrator account. |
+| macOS Apple Silicon | [v0.5.52 ARM64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.52/Hajjaj-Mail-0.5.52-macOS-arm64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
+| macOS Intel | [v0.5.52 x64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.52/Hajjaj-Mail-0.5.52-macOS-x64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
 
 These downloads use hosted Gmail sign-in. You don’t need to create or enter an OAuth client ID. The [build guide](docs/builds.md) covers packaging for Windows, Linux, and macOS.
 
@@ -54,7 +54,7 @@ Provider icons are sourced from the official app listings. [Gmail](https://apps.
 
 - **Gmail** opens Google sign-in in your browser. Approve the services you want Hajjaj Mail to access.
 - **Yahoo Mail** fills in `imap.mail.yahoo.com:993` and `smtp.mail.yahoo.com:465` with implicit TLS. Enter your full Yahoo address and an app password from Yahoo Account Security. [Yahoo Mail settings](https://help.yahoo.com/kb/imap-settings-sln4075.html)
-- **Zoho Mail** fills in `imap.zoho.com:993` and `smtp.zoho.com:465` with implicit TLS. Enable IMAP in Zoho and check the server settings shown in your mailbox. Paid organization accounts and regional data centers can use different hosts. Edit the preset as needed and use an app-specific password when required. New free-plan accounts may lack IMAP access. [Zoho Mail settings](https://www.zoho.com/mail/help/imap-access.html)
+- **Zoho Mail** fills in `imap.zoho.com:993` and `smtp.zoho.com:465` with implicit TLS. Enable IMAP in Zoho and check the server settings shown in your mailbox. Paid organization accounts and regional data centers can use different hosts. Edit the preset as needed and use an app-specific password when required. Hajjaj Mail also looks for Zoho Calendar and Zoho Contacts in the same region. Turn on CalDAV in Zoho Calendar’s settings first. New free-plan accounts may lack IMAP access. [Zoho Mail settings](https://www.zoho.com/mail/help/imap-access.html)
 - **Other mail server** lets you enter your provider’s IMAP and SMTP settings.
 
 ### Manual server settings
@@ -136,6 +136,6 @@ Email invitations operate on locally stored events and whole series. CalDAV even
 
 ## Compatibility
 
-Mail supports multiple accounts, cached reading and search, per-folder sync, unread and starred flags, local drafts, replies and forwards, attachments, bulk actions, and archive, spam, move, and trash actions. Initial sync downloads up to 100 messages per folder, with **Load older** extending the local view to 500. Calendar provides a month view, daily agenda, recurring events, and local reminders. Server-backed organizer edits use ETags to detect concurrent changes.
+Mail supports multiple accounts, cached reading and search, per-folder sync, unread and starred flags, local drafts, replies and forwards, attachments, bulk actions, and archive, spam, move, and trash actions. Initial sync downloads up to 100 messages per folder, with **Load older** extending the local view to 500. Search checks subjects, senders, recipients, and message text in the open folder. It shows synced matches at once, then asks the mail server for matches in older messages, up to the newest 100 per account. Calendar provides a month view, daily agenda, recurring events, and local reminders. Server-backed organizer edits use ETags to detect concurrent changes.
 
 The desktop package was verified on Linux. Gmail OAuth was verified by listing folders in a real mailbox.

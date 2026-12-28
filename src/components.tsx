@@ -525,6 +525,11 @@ export function ItemEditor({
         ))
     );
   });
+  const accountName = (id: string) => {
+    const account = accounts.find((entry) => entry.id === id);
+    return account ? account.name || account.email : "";
+  };
+  const source = item.collection;
   const field = (
     key: keyof Pick<
       Item,
@@ -570,6 +575,18 @@ export function ItemEditor({
         }}
       >
         <fieldset className="fields item-fields" disabled={item.readOnly}>
+          {source && (item.resource || item.googleItem) && (
+            <p className="item-source">
+              {item.kind === "contacts"
+                ? "Address book"
+                : item.kind === "tasks"
+                  ? "Task list"
+                  : "Calendar"}
+              <strong>
+                {[accountName(source.accountId), source.name].filter(Boolean).join(" › ")}
+              </strong>
+            </p>
+          )}
           <label>
             {value.kind === "contacts" ? "Name" : "Title"}
             <input autoFocus required {...field("title")} />
@@ -744,7 +761,7 @@ export function ItemEditor({
                   <option value="">On this device</option>
                   {choices.map((c) => (
                     <option key={collectionKey(c)} value={collectionKey(c)}>
-                      {c.name}
+                      {[accountName(c.accountId), c.name].filter(Boolean).join(" › ")}
                     </option>
                   ))}
                 </select>

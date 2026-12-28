@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { version } from "../package.json";
 import { ColorPicker } from "./color-picker";
-import { FontSizeSelect } from "./composer-font-size";
+import { FontSizeSelect, interfaceFontSizes } from "./composer-font-size";
 import { Avatar, Modal, type Theme } from "./components";
 import gmailLogo from "./provider-logos/gmail.png";
 import yahooLogo from "./provider-logos/yahoo.png";
@@ -91,7 +91,7 @@ const mailPresets = [
   {
     name: "Zoho Mail",
     hint: "Use Zoho’s IMAP and SMTP settings",
-    instructions: "Enable IMAP in Zoho Mail. Check your Zoho server settings for your region and account type. Use an app password if your account requires one.",
+    instructions: "Enable IMAP in Zoho Mail. Check your Zoho server settings for your region and account type. Use an app password if you sign in to Zoho with two-factor authentication. To sync calendars, turn on CalDAV in Zoho Calendar’s settings.",
     passwordLabel: "Password or app password",
     logo: zohoLogo,
     imapHost: "imap.zoho.com",
@@ -114,6 +114,8 @@ type SettingsProps = {
   setTheme: (theme: Theme) => void;
   titleBar: TitleBarStatus | null;
   setTitleBar: (status: TitleBarStatus) => void;
+  uiFontSize: number;
+  setUiFontSize: (size: number) => void;
   defaultFontSize: number;
   setDefaultFontSize: (size: number) => void;
   workspaceIconsOnly: boolean;
@@ -286,6 +288,19 @@ export function SettingsDialog(props: SettingsProps) {
                     showLabel
                   />
                 </div>
+              </div>
+              <div className="setting-row">
+                <label htmlFor="interface-font-size">
+                  <strong>Interface font size</strong>
+                  <small>Text in menus, lists and settings. Formatted messages keep their own size.</small>
+                </label>
+                <FontSizeSelect
+                  id="interface-font-size"
+                  label="Interface font size"
+                  value={props.uiFontSize}
+                  onChange={props.setUiFontSize}
+                  sizes={interfaceFontSizes}
+                />
               </div>
               <div className="setting-row">
                 <label htmlFor="default-composer-font-size">
@@ -778,6 +793,8 @@ function Accounts({
           ? "Account reconnected"
           : (!editing.id || findDav) && current && hasDav(current)
             ? "Account saved. Syncing DAV collections."
+            : findDav
+              ? "Account saved, but no calendars or contacts were found."
             : "Account saved",
       );
     } catch (reason) {
