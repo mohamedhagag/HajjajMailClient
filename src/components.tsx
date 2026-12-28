@@ -58,7 +58,7 @@ const RichComposer = lazy(() =>
     default: module.RichComposer,
   })),
 );
-import mark from "../assets/app.png";
+import mark from "../assets/mark.svg";
 
 export { mark };
 export const primary = [

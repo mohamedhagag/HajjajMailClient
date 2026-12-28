@@ -230,6 +230,36 @@ kbd {
 .workspaces.icons-only span {
   display: none;
 }
+.update-button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  margin-inline-end: 6px;
+  padding-inline: 12px 14px;
+  border-radius: 16px;
+  background: var(--accent-strong);
+  color: var(--on-accent);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.update-button:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.update-button:disabled {
+  opacity: 0.75;
+}
+@media (max-width: 1080px) {
+  .update-button {
+    justify-content: center;
+    width: 32px;
+    padding: 0;
+  }
+  .update-button span {
+    display: none;
+  }
+}
 .workspaces button:hover,
 .tool:hover:not(:disabled) {
   background: var(--hover);

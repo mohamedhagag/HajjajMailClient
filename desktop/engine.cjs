@@ -2,16 +2,6 @@ const { spawn } = require("node:child_process");
 
 const responseLimit = 80 * 1024 * 1024;
 
-/** Explains a missing engine file, which happens when a portable build is cleaned up. */
-function startError(error) {
-  if (error.code === "ENOENT" && process.platform === "win32" && process.env.PORTABLE_EXECUTABLE_FILE)
-    return new Error(
-      "The portable mail engine is missing. Quit Hajjaj Mail from the tray, then reopen the portable EXE.",
-      { cause: error },
-    );
-  return error;
-}
-
 // Keeps one mail engine running for each account so its server connection can be reused.
 // Separate processes stop a crash or a stalled server from affecting other accounts.
 function createEngines({ executable, database }) {
@@ -43,7 +33,7 @@ function createEngines({ executable, database }) {
           fail(id, engine, new Error("The server response exceeded the download limit."));
       }
     });
-    child.on("error", (error) => fail(id, engine, startError(error)));
+    child.on("error", (error) => fail(id, engine, error));
     child.on("close", () =>
       fail(id, engine, new Error("The mail engine closed before completing the operation.")),
     );
@@ -139,4 +129,4 @@ function createEngines({ executable, database }) {
   };
 }
 
-module.exports = { createEngines, startError };
+module.exports = { createEngines };

@@ -56,11 +56,11 @@ function verifyRelease(release, local) {
   }
   // Draft asset URLs use a temporary GitHub identifier until publication.
   if (release.draft) return;
-  for (const platform of ["win32", "linux"]) {
+  for (const [platform, arch] of [["win32", "x64"], ["linux", "x64"], ["darwin", "arm64"], ["darwin", "x64"]]) {
     assert.equal(
-      selectUpdate([release], "0.0.0", platform, "x64")?.version,
+      selectUpdate([release], "0.0.0", platform, arch)?.version,
       version,
-      "The updater would skip the " + platform + " package.",
+      "The updater would skip the " + platform + " " + arch + " package.",
     );
   }
 }
@@ -81,7 +81,7 @@ async function main() {
   if (!release) {
     gh("release", "create", tag, "--repo", repository, "--verify-tag", "--draft", "--generate-notes",
       "--title", "Hajjaj Mail " + version,
-      "--notes", "Windows and Linux can update from Settings → About. macOS disk images use ad-hoc signing and are available here for manual updates.");
+      "--notes", "Hajjaj Mail downloads new versions by itself. Choose Restart to update at the top right when you are ready. On macOS, versions before this feature need one manual update from the disk image here.");
   }
   const pending = [...local].filter(([name, expected]) => {
     const asset = release?.assets.find((entry) => entry.name === name);

@@ -1,3 +1,18 @@
+; Setup pages and Windows registration, included by electron-builder.
+
+; Keep the folder that earlier one-click installers used. Existing installations then
+; update in place, and shortcuts and the login item stay valid.
+!define /redef APP_FILENAME "hajjaj-mail"
+
+!macro customWelcomePage
+  !insertmacro MUI_PAGE_WELCOME
+!macroend
+
+; Install for the current user only, so setup and updates never need an administrator.
+!macro customInstallMode
+  StrCpy $isForceCurrentInstall "1"
+!macroend
+
 !define HAJJAJ_MAIL_PROGID "HajjajMail.Url.Mailto"
 !define HAJJAJ_MAIL_CAPABILITIES "Software\Hajjaj Mail\Capabilities"
 

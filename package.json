@@ -1,6 +1,6 @@
 {
   "name": "hajjaj-mail",
-  "version": "0.5.49",
+  "version": "0.5.50",
   "description": "A desktop workspace for mail, calendar, contacts and tasks",
   "author": "Hajjaj Mail",
   "main": "desktop/main.cjs",
@@ -60,7 +60,13 @@
     },
     "nsis": {
       "artifactName": "Hajjaj-Mail-${version}-${arch}-Setup.${ext}",
-      "include": "scripts/windows-mailto.nsh"
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "installerHeader": "scripts/windows/header.bmp",
+      "installerSidebar": "scripts/windows/sidebar.bmp",
+      "uninstallDisplayName": "${productName}",
+      "include": "scripts/windows/installer.nsh"
     },
     "directories": {
       "output": "release"

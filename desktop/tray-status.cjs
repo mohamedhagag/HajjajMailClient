@@ -28,11 +28,11 @@ function drawMarkers(bitmap, width, height, active) {
   return output;
 }
 
-function trayLabel({ unread, update }) {
+function trayLabel({ unread, update, ready }) {
   return [
     "Hajjaj Mail",
     unread && `${unread} unread`,
-    update && `Version ${update} is ready to install`,
+    update && `Version ${update} is ${ready ? "ready to install" : "available"}`,
   ].filter(Boolean).join(" — ");
 }
 

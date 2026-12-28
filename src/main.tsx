@@ -25,6 +25,7 @@ import {
   ClipboardPlus,
   CodeXml,
   Copy,
+  Download,
   Ellipsis,
   ExternalLink,
   Forward,
@@ -42,6 +43,7 @@ import {
   RefreshCw,
   Reply,
   ReplyAll,
+  RotateCw,
   Search,
   Settings,
   Square,
@@ -81,6 +83,7 @@ import {
   type MailNotificationTarget,
   type TitleBarAction,
   type TitleBarStatus,
+  type UpdateStatus,
   messageTime,
   persist,
   RemoteItem,
@@ -234,6 +237,23 @@ function App() {
       setTitleBar((current) => current && { ...current, maximized });
     });
   }, []);
+  const [update, setUpdate] = useState<UpdateStatus | null>(null);
+  useEffect(() => {
+    void desktop?.updateStatus?.().then(setUpdate).catch(() => {});
+    return desktop?.onAction((action) => {
+      if (typeof action === "object" && action.type === "update") setUpdate(action.status);
+    });
+  }, []);
+  async function installUpdate() {
+    if (!desktop || !update) return;
+    if (update.phase === "ready") setUpdate({ ...update, phase: "installing" });
+    try {
+      await desktop.installUpdate();
+    } catch (reason) {
+      feedback(describeError(reason));
+      setUpdate(await desktop.updateStatus().catch(() => null));
+    }
+  }
   const [defaultFontSize, setDefaultFontSize] = useState(() =>
     composerFontSize(stored("composerFontSize", null)),
   );
@@ -2536,6 +2556,32 @@ function App() {
           )}
         </div>
         <div className="top-actions">
+          {update && ["ready", "available", "installing"].includes(update.phase) && (
+            <button
+              type="button"
+              className="update-button"
+              title={
+                update.phase === "available"
+                  ? `Download Hajjaj Mail ${update.version}`
+                  : `Restart to update to Hajjaj Mail ${update.version}`
+              }
+              disabled={update.phase === "installing"}
+              onClick={() => void installUpdate()}
+            >
+              {update.phase === "available" ? (
+                <Download size={15} />
+              ) : (
+                <RotateCw size={15} className={update.phase === "installing" ? "spin" : ""} />
+              )}
+              <span>
+                {update.phase === "available"
+                  ? "Download update"
+                  : update.phase === "installing"
+                    ? "Updating…"
+                    : "Restart to update"}
+              </span>
+            </button>
+          )}
           <nav
             className={`workspaces${workspaceIconsOnly ? " icons-only" : ""}`}
             aria-label="Workspaces"

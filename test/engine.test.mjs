@@ -113,6 +113,7 @@ test("tray markers are drawn separately and leave the source image alone", () =>
   assert.deepEqual(pixel(both, 4, 4), [0, 0, 0, 0]);
   assert(drawMarkers(blank, 32, 32, {}).equals(blank));
   assert(blank.every((byte) => byte === 0));
-  assert.equal(trayLabel({ unread: 2, update: "1.2.3" }), "Hajjaj Mail — 2 unread — Version 1.2.3 is ready to install");
+  assert.equal(trayLabel({ unread: 2, update: "1.2.3", ready: true }), "Hajjaj Mail — 2 unread — Version 1.2.3 is ready to install");
+  assert.equal(trayLabel({ unread: 0, update: "1.2.3", ready: false }), "Hajjaj Mail — Version 1.2.3 is available");
   assert.equal(trayLabel({ unread: 0, update: null }), "Hajjaj Mail");
 });

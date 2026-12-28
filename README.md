@@ -10,14 +10,14 @@ Download Hajjaj Mail from [GitHub Releases](https://github.com/mohamedhagag/Hajj
 
 | Platform | Download | How to open |
 | --- | --- | --- |
-| Linux x86-64 | [v0.5.49 AppImage](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.49/Hajjaj-Mail-0.5.49-x86_64.AppImage) | Make it executable in your file manager, then open it. |
-| Windows x64 | [v0.5.49 Setup EXE](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.49/Hajjaj-Mail-0.5.49-x64-Setup.exe) | Run it once to install and launch Hajjaj Mail and create shortcuts. |
-| macOS Apple Silicon | [v0.5.49 ARM64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.49/Hajjaj-Mail-0.5.49-macOS-arm64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
-| macOS Intel | [v0.5.49 x64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.49/Hajjaj-Mail-0.5.49-macOS-x64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
+| Linux x86-64 | [v0.5.50 AppImage](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.50/Hajjaj-Mail-0.5.50-x86_64.AppImage) | Make it executable in your file manager, then open it. |
+| Windows x64 | [v0.5.50 Setup EXE](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.50/Hajjaj-Mail-0.5.50-x64-Setup.exe) | Run it, choose a folder, and finish setup. You don’t need an administrator account. |
+| macOS Apple Silicon | [v0.5.50 ARM64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.50/Hajjaj-Mail-0.5.50-macOS-arm64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
+| macOS Intel | [v0.5.50 x64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.50/Hajjaj-Mail-0.5.50-macOS-x64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
 
 These downloads use hosted Gmail sign-in. You don’t need to create or enter an OAuth client ID. The [build guide](docs/builds.md) covers packaging for Windows, Linux, and macOS.
 
-On Windows and Linux, Hajjaj Mail checks GitHub Releases in the background and downloads matching updates. Open **Settings → About** to see the build version, check manually, or restart when an update is ready. macOS builds use ad-hoc signing and receive updates through manual downloads from GitHub Releases.
+Hajjaj Mail checks GitHub Releases shortly after it starts and then every hour. It downloads the update in the background and shows **Restart to update** at the top right, so you choose when to restart. Windows updates install without showing the setup pages again. If a copy can’t replace itself, such as one opened from a disk image, the button opens the download instead. Open **Settings → About** to see the build version or check manually.
 
 Use Node.js 24+ and [rustup](https://rustup.rs). The Rust version is pinned in `rust-toolchain.toml`, and rustup installs it on the first build. You may need the OpenSSL development package and `pkg-config` on Linux.
 
@@ -28,7 +28,7 @@ npm start
 
 Run `npm test` to check types and run the JavaScript tests, and `cargo test --manifest-path core/Cargo.toml` to test the mail engine.
 
-Open **Settings → Accounts → Add account** to connect a mailbox. The sample workspace is available before you connect your first account. Use **Settings → Appearance** for light, dark, or system colors, and press **?** to open the keyboard shortcut guide. Close the window to leave it running in the tray. A red dot on the tray icon marks mail that arrived since you last opened the window, and a green dot means an update is ready to install from the tray menu. Choose **Quit** in the tray menu to stop background mail checks and reminders.
+Open **Settings → Accounts → Add account** to connect a mailbox. The sample workspace is available before you connect your first account. Use **Settings → Appearance** for light, dark, or system colors, and press **?** to open the keyboard shortcut guide. Close the window to leave it running in the tray. A red dot on the tray icon marks mail that arrived since you last opened the window, and a green dot means a new version is ready in the tray menu. Choose **Quit** in the tray menu to stop background mail checks and reminders.
 
 Run `npm run web` to work on the sample workspace in a browser. Live accounts, the tray, and native notifications are available in the desktop app. Run `npm run package` to make an unpacked desktop build for the current OS and architecture.
 

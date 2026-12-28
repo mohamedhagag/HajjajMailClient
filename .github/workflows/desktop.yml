@@ -137,6 +137,23 @@ jobs:
           const broker = JSON.parse(fs.readFileSync(path.join(resources, "gmail-broker.json")));
           assert.equal(broker.url, new URL(process.env.HAJJAJ_GMAIL_BROKER_URL).href);
           NODE
+      - name: Test the macOS update
+        if: runner.os == 'macOS'
+        timeout-minutes: 10
+        run: |
+          app=$(find release -maxdepth 3 -type d -name 'Hajjaj Mail.app' -print -quit)
+          node scripts/test-mac-update.cjs "$app" release/Hajjaj-Mail-*.dmg
+      - name: Test the Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo $env:GITHUB_REPOSITORY --pattern "*-x64-Setup.exe" --dir "$env:RUNNER_TEMP/previous"
+          ./scripts/windows/test-installer.ps1 `
+            -Setup (Get-Item release/Hajjaj-Mail-*-x64-Setup.exe).FullName `
+            -Previous (Get-Item "$env:RUNNER_TEMP/previous/*.exe").FullName
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-${{ matrix.artifact }}

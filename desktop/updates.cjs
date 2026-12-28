@@ -4,6 +4,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { Readable, Transform } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
+const macUpdate = require("./mac-update.cjs");
 
 const repository = "mohamedhagag/HajjajMailClient";
 const allowedHosts = new Set([
@@ -26,6 +27,8 @@ function selectUpdate(releases, current, platform, arch) {
     const label = version.join(".");
     const filename = platform === "win32"
       ? `Hajjaj-Mail-${label}-${arch}-Setup.exe`
+      : platform === "darwin"
+      ? `Hajjaj-Mail-${label}-macOS-${arch}.dmg`
       : `Hajjaj-Mail-${label}-${arch === "x64" ? "x86_64" : arch === "arm64" ? "aarch64" : arch}.AppImage`;
     const url = `https://github.com/${repository}/releases/download/v${label}/${filename}`;
     const asset = release.assets?.find((file) =>
@@ -73,80 +76,163 @@ async function download(update, file) {
   throw new Error("GitHub redirected the download too many times.");
 }
 
-function createUpdater({ app, notify, restart }) {
+const checkInterval = 60 * 60_000;
+const directoryPrefix = ".hajjaj-update-";
+
+/**
+ * Checks GitHub Releases, downloads an update and installs it on request. A copy that
+ * cannot replace itself, such as one in a read-only folder, opens the download instead.
+ */
+function createUpdater({ app, notify, restart, open, mac = macUpdate }) {
   const platform = process.platform;
   const appImage = platform === "linux" ? process.env.APPIMAGE : null;
-  const supported = app.isPackaged && Boolean(
-    (platform === "win32" && !process.env.PORTABLE_EXECUTABLE_FILE) ||
-    (appImage && path.isAbsolute(appImage)),
-  );
+  const supported = app.isPackaged;
+  const canInstall = async () =>
+    platform === "win32" ||
+    Boolean(appImage && path.isAbsolute(appImage)) ||
+    (platform === "darwin" && Boolean(await mac.replaceableBundle(process.execPath)));
   let state = { phase: supported ? "idle" : "unavailable" };
   let pending;
-  let updateDirectory;
-  let downloaded;
+  let checkedAt = 0;
+  // The update that is ready to install or download, kept while looking for a newer one.
+  let found;
+  const directories = new Set();
+
+  const settled = () => found
+    ? { phase: found.file ? "ready" : "available", version: found.version }
+    : { phase: "current" };
+  // An update that can already be installed stays on offer during later checks.
+  const progress = (next) => { if (!found && state.phase !== "installing") state = next; };
+
+  async function removeDirectory(directory) {
+    await fs.rm(directory, { recursive: true, force: true }).catch(() => {});
+    directories.delete(directory);
+  }
+
+  /** Removes installers left by earlier updates. The one still running cannot be removed yet. */
+  async function removeOldInstallers() {
+    const base = app.getPath("temp");
+    const names = await fs.readdir(base).catch(() => []);
+    await Promise.all(names
+      .filter((name) => name.startsWith(directoryPrefix) && !directories.has(path.join(base, name)))
+      .map((name) => fs.rm(path.join(base, name), { recursive: true, force: true }).catch(() => {})));
+  }
+
+  async function fetchUpdate(update) {
+    const base = appImage ? path.dirname(await fs.realpath(appImage)) : app.getPath("temp");
+    const directory = await fs.mkdtemp(path.join(base, directoryPrefix));
+    directories.add(directory);
+    try {
+      const file = path.join(directory, update.filename);
+      await download(update, file);
+      const handle = await fs.open(file, "r+");
+      try { await handle.sync(); }
+      finally { await handle.close(); }
+      return { ...update, directory, file };
+    } catch (error) {
+      await removeDirectory(directory);
+      throw error;
+    }
+  }
 
   async function check() {
-    if (!supported || downloaded) return state;
+    if (!supported || state.phase === "installing") return state;
     if (pending) return pending;
-    state = { phase: "checking" };
+    progress({ phase: "checking" });
     pending = (async () => {
       try {
+        if (platform === "win32" && !found) await removeOldInstallers();
         const response = await fetch(`https://api.github.com/repos/${repository}/releases?per_page=20`, {
           headers: { Accept: "application/vnd.github+json", "User-Agent": "Hajjaj-Mail-Updater" },
           redirect: "error",
           signal: AbortSignal.timeout(20_000),
         });
         if (!response.ok) throw new Error("Could not check GitHub Releases.");
-        const update = selectUpdate(await response.json(), app.getVersion(), platform, process.arch);
-        if (!update) return state = { phase: "current" };
-        state = { phase: "downloading", version: update.version };
-        const base = appImage ? path.dirname(await fs.realpath(appImage)) : app.getPath("temp");
-        updateDirectory = await fs.mkdtemp(path.join(base, ".hajjaj-update-"));
-        const file = path.join(updateDirectory, update.filename);
-        await download(update, file);
-        const handle = await fs.open(file, "r+");
-        try { await handle.sync(); }
-        finally { await handle.close(); }
-        downloaded = file;
-        state = { phase: "ready", version: update.version };
-        try { notify(update.version); }
-        catch (error) { console.warn("Could not show update notification:", error.message); }
+        const releases = await response.json();
+        checkedAt = Date.now();
+        const update = selectUpdate(releases, found?.version ?? app.getVersion(), platform, process.arch);
+        if (update) {
+          let next = update;
+          if (await canInstall()) {
+            progress({ phase: "downloading", version: update.version });
+            next = await fetchUpdate(update);
+          }
+          if (state.phase === "installing") {
+            if (next.directory) await removeDirectory(next.directory);
+            return state;
+          }
+          const previous = found;
+          found = next;
+          if (previous?.directory) await removeDirectory(previous.directory);
+        }
+        if (state.phase === "installing") return state;
+        state = settled();
+        if (update) {
+          try { notify(update.version, state.phase); }
+          catch (error) { console.warn("Could not show update notification:", error.message); }
+        }
       } catch (error) {
-        if (updateDirectory && !downloaded) await fs.rm(updateDirectory, { recursive: true, force: true }).catch(() => {});
-        state = { phase: "error", error: error.message };
+        progress({ phase: "error", error: error.message });
       }
       return state;
     })().finally(() => { pending = undefined; });
     return pending;
   }
 
+  /** Checks when the last successful check is at least an hour old, such as after sleep. */
+  const checkIfDue = () =>
+    Date.now() - checkedAt >= checkInterval ? check() : Promise.resolve(state);
+
+  function start() {
+    setTimeout(() => void check(), 10_000).unref();
+    setInterval(() => void check(), checkInterval).unref();
+  }
+
   async function install() {
-    if (!downloaded || state.phase !== "ready") return;
-    state = { ...state, phase: "installing" };
+    if (state.phase === "available") return open(found.url);
+    if (state.phase !== "ready") return;
+    const { file, directory } = found;
+    state = { ...settled(), phase: "installing" };
     try {
       if (appImage) {
         const target = await fs.realpath(appImage);
-        await fs.chmod(downloaded, (await fs.stat(target)).mode & 0o777);
-        await fs.rename(downloaded, target);
-        await fs.rmdir(updateDirectory).catch(() => {});
-        restart(target);
+        await fs.chmod(file, (await fs.stat(target)).mode & 0o777);
+        await fs.rename(file, target);
+        await fs.rmdir(directory).catch(() => {});
+        restart(target, []);
+      } else if (platform === "darwin") {
+        const bundle = await mac.replaceableBundle(process.execPath);
+        if (!bundle) throw new Error("This copy of Hajjaj Mail cannot be replaced.");
+        await mac.replaceBundle(file, bundle);
+        await removeDirectory(directory);
+        restart(process.execPath, []);
       } else {
-        restart(downloaded);
+        // Install over the current copy without the setup pages, then open the app again.
+        restart(file, ["--updated", "/S", "--force-run"]);
       }
     } catch (error) {
-      state = { ...state, phase: "ready", error: error.message };
+      if (platform === "darwin") {
+        // macOS or the folder refused the change. Offer the disk image instead.
+        console.warn("Could not replace the app:", error.message);
+        await removeDirectory(directory);
+        found = { version: found.version, url: found.url };
+        state = settled();
+        throw new Error("macOS did not allow the update. Choose Download update to install it yourself.");
+      }
+      state = { ...settled(), error: error.message };
       throw error;
     }
   }
 
   function discard() {
-    if (updateDirectory && state.phase !== "installing") {
-      try { rmSync(updateDirectory, { recursive: true, force: true }); }
+    for (const directory of directories) {
+      if (state.phase === "installing" && directory === found.directory) continue;
+      try { rmSync(directory, { recursive: true, force: true }); }
       catch (error) { console.warn("Could not remove the update download:", error.message); }
     }
   }
 
-  return { status: () => state, check, install, discard };
+  return { status: () => state, check, checkIfDue, start, install, discard };
 }
 
 module.exports = { createUpdater, selectUpdate };

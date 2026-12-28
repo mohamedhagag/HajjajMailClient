@@ -448,11 +448,12 @@ function AboutSettings({ feedback }: Pick<SettingsProps, "feedback">) {
   }, []);
   const updateMessage = update?.error || {
     idle: "",
-    unavailable: "Updates are available in the Windows installer and Linux AppImage builds.",
+    unavailable: "Update checks run in the packaged app.",
     checking: "Checking GitHub Releases…",
     current: "This build is up to date.",
     downloading: `Downloading ${update?.version ?? ""}…`,
     ready: `Version ${update?.version ?? ""} is ready to install.`,
+    available: `Version ${update?.version ?? ""} is available. Download and install it to update.`,
     installing: "Applying the update…",
     error: "Could not check for updates.",
   }[update?.phase ?? "idle"];
@@ -477,11 +478,11 @@ function AboutSettings({ feedback }: Pick<SettingsProps, "feedback">) {
       </dl>
       {update && (
         <div className="about-links">
-          {update.phase === "ready" ? (
+          {update.phase === "ready" || update.phase === "available" ? (
             <button className="primary" type="button" onClick={() => {
               void desktop?.installUpdate().catch((reason) => feedback(describeError(reason)));
             }}>
-              Restart and update
+              {update.phase === "ready" ? "Restart and update" : "Download update"}
             </button>
           ) : update.phase !== "unavailable" && (
             <button className="quiet" type="button"

@@ -99,6 +99,7 @@ export type DesktopAction =
   | "sync"
   | "mailto-pending"
   | { type: "inbox-changed"; accountId: string }
+  | { type: "update"; status: UpdateStatus }
   | { type: "open-message"; target: MailNotificationTarget };
 export type Collection = {
   name: string;
@@ -164,7 +165,7 @@ export type OutboxEntry = {
 };
 export type StartupStatus = { available: boolean; enabled: boolean };
 export type UpdateStatus = {
-  phase: "idle" | "unavailable" | "checking" | "current" | "downloading" | "ready" | "installing" | "error";
+  phase: "idle" | "unavailable" | "checking" | "current" | "downloading" | "ready" | "available" | "installing" | "error";
   version?: string;
   error?: string;
 };

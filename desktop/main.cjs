@@ -24,7 +24,7 @@ const { readRegistration } = require("./oauth-registration.cjs");
 const { brokerUrl, createBroker, readBroker } = require("./gmail-broker.cjs");
 const { createStartup } = require("./startup.cjs");
 const { createInboxWatchers } = require("./imap-idle.cjs");
-const { createEngines, startError } = require("./engine.cjs");
+const { createEngines } = require("./engine.cjs");
 const { createLoginGuard } = require("./login-guard.cjs");
 const { menuTemplate } = require("./menu.cjs");
 const { createMailMarker, drawMarkers, trayLabel } = require("./tray-status.cjs");
@@ -54,12 +54,16 @@ let showOnFirstPaint = false;
 const activeNotifications = new Set();
 const updates = createUpdater({
   app,
-  notify: (version) => {
+  notify: (version, phase) => {
     refreshTray();
+    if (window && !window.isDestroyed() && !quitting)
+      window.webContents.send("app-action", { type: "update", status: updates.status() });
     if (!Notification.isSupported()) return;
     const notification = new Notification({
-      title: `Hajjaj Mail ${version} is ready`,
-      body: "Open Settings → About to restart and apply the update.",
+      title: `Hajjaj Mail ${version} is ${phase === "ready" ? "ready" : "available"}`,
+      body: phase === "ready"
+        ? "Choose Restart to update at the top right when it suits you."
+        : "Choose Download update at the top right.",
       icon,
     });
     activeNotifications.add(notification);
@@ -70,10 +74,11 @@ const updates = createUpdater({
     });
     notification.show();
   },
-  restart: (execPath) => {
-    app.relaunch({ execPath, args: [] });
+  restart: (execPath, args) => {
+    app.relaunch({ execPath, args });
     app.quit();
   },
+  open: (url) => shell.openExternal(url),
 });
 const pendingMailtoLinks = [];
 const operations = new Set([
@@ -162,7 +167,7 @@ function refreshTray() {
   if (!tray || quitting) return;
   const { unread, fresh } = mailMarker.status();
   const { phase, version } = updates.status();
-  const update = phase === "ready" ? version : null;
+  const update = phase === "ready" || phase === "available" ? version : null;
   const base = nativeImage.createFromPath(path.join(__dirname, "../assets/tray.png"));
   const { width, height } = base.getSize();
   tray.setImage(
@@ -171,7 +176,7 @@ function refreshTray() {
       { width, height },
     ),
   );
-  tray.setToolTip(trayLabel({ unread, update }));
+  tray.setToolTip(trayLabel({ unread, update, ready: phase === "ready" }));
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: "Open Hajjaj Mail", click: reveal },
@@ -181,10 +186,10 @@ function refreshTray() {
       ...(update
         ? [
             {
-              label: `Restart to update to ${update}`,
+              label: phase === "ready" ? `Restart to update to ${update}` : `Download version ${update}`,
               click: () =>
                 updates.install().catch((error) =>
-                  dialog.showErrorBox("The update could not be installed", error.message),
+                  dialog.showErrorBox(phase === "ready" ? "The update could not be installed" : "The download could not be opened", error.message),
                 ),
             },
             { type: "separator" },
@@ -236,7 +241,7 @@ function run(input, timeoutMs = 90_000) {
     });
     child.on("error", (error) => {
       clearTimeout(timeout);
-      reject(startError(error));
+      reject(error);
     });
     child.on("close", () => {
       clearTimeout(timeout);
@@ -991,10 +996,11 @@ else {
       powerMonitor.on("resume", () => {
         engines.refresh();
         inboxWatchers.refresh();
+        // Give the network a moment to reconnect.
+        setTimeout(() => void updates.checkIfDue(), 15_000).unref();
       });
       setInterval(flushOutbox, 15000).unref();
-      setTimeout(() => void updates.check(), 10000).unref();
-      setInterval(() => void updates.check(), 4 * 60 * 60 * 1000).unref();
+      updates.start();
       void flushOutbox();
     })
     .catch((error) => {
