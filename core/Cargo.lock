@@ -593,7 +593,7 @@ dependencies = [
 
 [[package]]
 name = "hajjaj-core"
-version = "0.5.50"
+version = "0.5.51"
 dependencies = [
  "anyhow",
  "async-imap",

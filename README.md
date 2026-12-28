@@ -10,10 +10,10 @@ Download Hajjaj Mail from [GitHub Releases](https://github.com/mohamedhagag/Hajj
 
 | Platform | Download | How to open |
 | --- | --- | --- |
-| Linux x86-64 | [v0.5.50 AppImage](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.50/Hajjaj-Mail-0.5.50-x86_64.AppImage) | Make it executable in your file manager, then open it. |
-| Windows x64 | [v0.5.50 Setup EXE](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.50/Hajjaj-Mail-0.5.50-x64-Setup.exe) | Run it, choose a folder, and finish setup. You don’t need an administrator account. |
-| macOS Apple Silicon | [v0.5.50 ARM64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.50/Hajjaj-Mail-0.5.50-macOS-arm64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
-| macOS Intel | [v0.5.50 x64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.50/Hajjaj-Mail-0.5.50-macOS-x64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
+| Linux x86-64 | [v0.5.51 AppImage](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.51/Hajjaj-Mail-0.5.51-x86_64.AppImage) | Make it executable in your file manager, then open it. |
+| Windows x64 | [v0.5.51 Setup EXE](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.51/Hajjaj-Mail-0.5.51-x64-Setup.exe) | Run it, choose a folder, and finish setup. You don’t need an administrator account. |
+| macOS Apple Silicon | [v0.5.51 ARM64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.51/Hajjaj-Mail-0.5.51-macOS-arm64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
+| macOS Intel | [v0.5.51 x64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.51/Hajjaj-Mail-0.5.51-macOS-x64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
 
 These downloads use hosted Gmail sign-in. You don’t need to create or enter an OAuth client ID. The [build guide](docs/builds.md) covers packaging for Windows, Linux, and macOS.
 
