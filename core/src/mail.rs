@@ -3,10 +3,10 @@ use anyhow::{Context, Result, bail};
 use async_imap::{
     Authenticator, Client, Session,
     extensions::idle::IdleResponse,
-    types::{Fetch, Flag, Mailbox as Selected},
+    imap_proto::{AttributeValue, MailboxDatum, MessageSection, Response, SectionPath, Status},
+    types::Mailbox as Selected,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use futures_util::TryStreamExt;
 use lettre::{
     Message,
     message::{Attachment, Mailbox, MultiPart, SinglePart, header::ContentType},
@@ -175,7 +175,7 @@ pub async fn watch_inbox(
     mut event: impl FnMut(&str) -> Result<()>,
 ) -> Result<()> {
     let mut connection = session(account, password).await?;
-    if !connection.capabilities().await?.has_str("IDLE") {
+    if !supports(&mut connection, "IDLE").await? {
         event("unsupported")?;
         return Ok(());
     }
@@ -250,20 +250,74 @@ struct Listed {
     attributes: Vec<String>,
 }
 
+/// Runs a command and collects what `read` picks from its untagged responses.
+///
+/// async-imap ends its response streams quietly when the server answers NO or BAD or closes the
+/// connection, which makes a failure look like an empty result. This checks the final answer.
+async fn request<T>(
+    connection: &mut Connection,
+    command: &str,
+    read: impl Fn(&Response<'_>) -> Option<T>,
+) -> Result<Vec<T>> {
+    let id = connection.run_command(command).await?;
+    let mut results = Vec::new();
+    while let Some(response) = connection.read_response().await? {
+        if let Response::Done {
+            tag,
+            status,
+            outcome,
+        } = response.parsed()
+            && *tag == id
+        {
+            if matches!(status, Status::Ok) {
+                return Ok(results);
+            }
+            let reason = outcome.information.as_deref().unwrap_or("no reason given");
+            bail!("The mail server refused the request: {reason}");
+        }
+        results.extend(read(response.parsed()));
+    }
+    bail!("The mail server closed the connection")
+}
+
+async fn perform(connection: &mut Connection, command: &str) -> Result<()> {
+    request(connection, command, |_| None::<()>).await?;
+    Ok(())
+}
+
+async fn supports(connection: &mut Connection, capability: &str) -> Result<bool> {
+    // An empty list means the connection ended, not that the server supports nothing.
+    let capabilities = connection.capabilities().await?;
+    if capabilities.is_empty() {
+        bail!("The mail server closed the connection");
+    }
+    Ok(capabilities.has_str(capability))
+}
+
+async fn search(connection: &mut Connection, query: &str) -> Result<HashSet<u32>> {
+    let command = format!("UID SEARCH {query}");
+    let results = request(connection, &command, |response| match response {
+        Response::MailboxData(MailboxDatum::Search(uids)) => Some(uids.clone()),
+        _ => None,
+    })
+    .await?;
+    Ok(results.into_iter().flatten().collect())
+}
+
 async fn list(connection: &mut Connection) -> Result<Vec<Listed>> {
-    let names: Vec<_> = connection
-        .list(None, Some("*"))
-        .await?
-        .try_collect()
-        .await?;
-    Ok(names
-        .iter()
-        .map(|entry| Listed {
-            name: entry.name().to_owned(),
-            delimiter: entry.delimiter().map(str::to_owned),
-            attributes: entry.attributes().iter().map(folder::attribute).collect(),
-        })
-        .collect())
+    request(connection, "LIST \"\" \"*\"", |response| match response {
+        Response::MailboxData(MailboxDatum::List(entry)) => Some(Listed {
+            name: entry.name.to_string(),
+            delimiter: entry.delimiter.as_deref().map(str::to_owned),
+            attributes: entry
+                .name_attributes
+                .iter()
+                .map(folder::attribute)
+                .collect(),
+        }),
+        _ => None,
+    })
+    .await
 }
 
 fn folder_sync_state(status: &Selected) -> Option<[u32; 4]> {
@@ -275,26 +329,52 @@ fn folder_sync_state(status: &Selected) -> Option<[u32; 4]> {
     ])
 }
 
-async fn fetch(connection: &mut Connection, set: &str, query: &str) -> Result<Vec<Fetch>> {
-    Ok(connection
-        .uid_fetch(set, query)
-        .await?
-        .try_collect()
-        .await?)
+#[derive(Default)]
+struct Fetched {
+    uid: Option<u32>,
+    size: Option<u32>,
+    seen: bool,
+    starred: bool,
+    content: Option<Vec<u8>>,
+}
+
+async fn fetch(connection: &mut Connection, set: &str, query: &str) -> Result<Vec<Fetched>> {
+    let command = format!("UID FETCH {set} {query}");
+    request(connection, &command, |response| match response {
+        Response::Fetch(_, values) => Some(fetched(values)),
+        _ => None,
+    })
+    .await
+}
+
+fn fetched(values: &[AttributeValue<'_>]) -> Fetched {
+    let mut item = Fetched::default();
+    for value in values {
+        match value {
+            AttributeValue::Uid(uid) => item.uid = Some(*uid),
+            AttributeValue::Rfc822Size(size) => item.size = Some(*size),
+            AttributeValue::Flags(flags) => {
+                let has = |name: &str| flags.iter().any(|flag| flag.eq_ignore_ascii_case(name));
+                item.seen = has("\\Seen");
+                item.starred = has("\\Flagged");
+            }
+            AttributeValue::BodySection {
+                section: None | Some(SectionPath::Full(MessageSection::Header)),
+                data: Some(content),
+                ..
+            } => item.content = Some(content.to_vec()),
+            _ => {}
+        }
+    }
+    item
 }
 
 async fn store(connection: &mut Connection, set: &str, change: &str) -> Result<()> {
-    let _: Vec<Fetch> = connection
-        .uid_store(set, change)
-        .await?
-        .try_collect()
-        .await?;
-    Ok(())
+    perform(connection, &format!("UID STORE {set} {change}")).await
 }
 
 async fn expunge(connection: &mut Connection, set: &str) -> Result<()> {
-    let _: Vec<u32> = connection.uid_expunge(set).await?.try_collect().await?;
-    Ok(())
+    perform(connection, &format!("UID EXPUNGE {set}")).await
 }
 
 /// Permanently deletes messages from a spam or trash folder. `None` empties the folder of
@@ -311,7 +391,7 @@ pub async fn delete_forever(
     if !disposable {
         bail!("Messages can only be deleted permanently from a Spam or Trash folder.");
     }
-    let uidplus = connection.capabilities().await?.has_str("UIDPLUS");
+    let uidplus = supports(connection, "UIDPLUS").await?;
     let mailbox = connection.select(name).await?;
     let uids = match selection {
         Some((uids, validity)) => {
@@ -323,7 +403,7 @@ pub async fn delete_forever(
             }
             uids.iter().copied().collect()
         }
-        None => connection.uid_search("ALL").await?,
+        None => search(connection, "ALL").await?,
     };
     for set in folder::uid_sets(uids.iter().copied()) {
         store(connection, &set, "+FLAGS.SILENT (\\Deleted)").await?;
@@ -332,14 +412,14 @@ pub async fn delete_forever(
         }
     }
     if !uidplus && !uids.is_empty() {
-        let _: Vec<u32> = connection.expunge().await?.try_collect().await?;
+        perform(connection, "EXPUNGE").await?;
     }
     Ok(uids)
 }
 
 pub async fn mark_all_read(connection: &mut Connection, name: &str) -> Result<()> {
     connection.select(name).await?;
-    let unseen = connection.uid_search("UNSEEN").await?;
+    let unseen = search(connection, "UNSEEN").await?;
     for set in folder::uid_sets(unseen) {
         store(connection, &set, "+FLAGS.SILENT (\\Seen)").await?;
     }
@@ -360,7 +440,7 @@ pub async fn sync(
     let validity = mailbox
         .uid_validity
         .context("Server did not send UIDVALIDITY")?;
-    let uids = connection.uid_search("ALL").await?;
+    let uids = search(connection, "ALL").await?;
     let mut ordered: Vec<_> = uids.iter().copied().collect();
     ordered.sort_unstable_by(|a, b| b.cmp(a));
     let mut statement =
@@ -389,8 +469,8 @@ pub async fn sync(
                 .remove(&uid)
                 .filter(|message| message.get("html").is_some())
             {
-                let seen = item.flags().any(|flag| flag == Flag::Seen);
-                let starred = item.flags().any(|flag| flag == Flag::Flagged);
+                let seen = item.seen;
+                let starred = item.starred;
                 let upgrade = message["bodyVersion"] != BODY_CACHE_VERSION;
                 if upgrade {
                     message["bodyVersion"] = json!(BODY_CACHE_VERSION);
@@ -419,7 +499,9 @@ pub async fn sync(
         let query = format!("(UID FLAGS RFC822.SIZE BODY.PEEK[]<0.{PREVIEW_LIMIT}>)");
         for item in fetch(connection, &set, &query).await? {
             let Some(uid) = item.uid else { continue };
-            let Some(body) = item.body() else { continue };
+            let Some(body) = item.content.as_deref() else {
+                continue;
+            };
             let Some(message) = MessageParser::default().parse(body) else {
                 continue;
             };
@@ -460,8 +542,8 @@ pub async fn sync(
                 "inlineImages": (!truncated).then(|| inline_images(&message, html.as_deref())).flatten(),
                 "bodyVersion": BODY_CACHE_VERSION,
                 "truncated": truncated,
-                "read": item.flags().any(|flag| flag == Flag::Seen),
-                "starred": item.flags().any(|flag| flag == Flag::Flagged),
+                "read": item.seen,
+                "starred": item.starred,
             }));
         }
     }
@@ -508,9 +590,8 @@ pub async fn message_action(
     match command {
         "move" => {
             let destination = required(input, "destination")?;
-            let capabilities = connection.capabilities().await?;
-            let can_move = capabilities.has_str("MOVE");
-            if !can_move && !capabilities.has_str("UIDPLUS") {
+            let can_move = supports(connection, "MOVE").await?;
+            if !can_move && !supports(connection, "UIDPLUS").await? {
                 bail!("This server requires MOVE or UIDPLUS to move one message safely.");
             }
             for set in folder::uid_sets(uids.iter().copied()) {
@@ -527,7 +608,7 @@ pub async fn message_action(
             let items = fetch(connection, &uid, "(BODY.PEEK[HEADER])").await?;
             let header = items
                 .first()
-                .and_then(|item| item.header())
+                .and_then(|item| item.content.as_deref())
                 .context("Message headers are unavailable")?;
             let message = MessageParser::default().parse_headers(header);
             return Ok(json!(
@@ -537,7 +618,7 @@ pub async fn message_action(
         "attachment" | "message_source" | "unsubscribe" => {
             let items = fetch(connection, &uid, "(RFC822.SIZE BODY.PEEK[]<0.26214401>)").await?;
             let item = items.first().context("Message is unavailable")?;
-            let body = item.body().context("Message is unavailable")?;
+            let body = item.content.as_deref().context("Message is unavailable")?;
             if body.len() > 26_214_400 {
                 bail!("This message exceeds the 25 MiB download limit.");
             }
@@ -925,5 +1006,61 @@ mod tests {
             inline_images(&parsed, Some(&html)).unwrap().get(cid),
             Some(&format!("data:image/gif;base64,{data}")),
         );
+    }
+
+    /// Signs in to a scripted server that gives `answer` to the first UID SEARCH.
+    fn search_with(answer: &'static str) -> Result<HashSet<u32>> {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        block_on(async {
+            let (near, far) = tokio::io::duplex(4096);
+            let server = async move {
+                let mut far = BufReader::new(far);
+                far.write_all(b"* OK ready\r\n").await?;
+                let mut line = String::new();
+                while far.read_line(&mut line).await? > 0 {
+                    let tag = line.split(' ').next().unwrap_or_default();
+                    let reply = if line.contains("SEARCH") {
+                        answer.replace("TAG", tag)
+                    } else {
+                        format!("{tag} OK done\r\n")
+                    };
+                    far.write_all(reply.as_bytes()).await?;
+                    if line.contains("SEARCH") {
+                        break;
+                    }
+                    line.clear();
+                }
+                Ok::<_, anyhow::Error>(())
+            };
+            let client = async {
+                let mut client = Client::new(with_timeouts(near));
+                greeting(&mut client).await?;
+                let account = json!({ "username": "u" });
+                let mut connection = sign_in(client, &account, "p").await?;
+                search(&mut connection, "ALL").await
+            };
+            let (served, found) = tokio::join!(server, client);
+            served?;
+            found
+        })
+    }
+
+    #[test]
+    fn server_failures_are_never_empty_results() {
+        let found = search_with("* SEARCH 4 7\r\nTAG OK done\r\n").unwrap();
+        assert_eq!(found, HashSet::from([4, 7]));
+        assert!(
+            search_with("* SEARCH\r\nTAG OK done\r\n")
+                .unwrap()
+                .is_empty()
+        );
+        for failure in [
+            "TAG NO [UNAVAILABLE] try later\r\n",
+            "TAG BAD what\r\n",
+            "* SEARCH 4\r\n",
+            "* BYE shutting down\r\n",
+        ] {
+            assert!(search_with(failure).is_err(), "{failure}");
+        }
     }
 }
