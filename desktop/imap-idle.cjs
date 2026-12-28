@@ -28,6 +28,12 @@ function createInboxWatchers({ executable, authenticate, onChange, onRejected })
     watcher.retry.unref();
   }
 
+  function watch(account) {
+    const watcher = { account, failures: 0 };
+    watchers.set(account.id, watcher);
+    void connect(watcher);
+  }
+
   async function connect(watcher) {
     const id = watcher.account.id;
     const current = () => watchers.get(id) === watcher;
@@ -41,13 +47,12 @@ function createInboxWatchers({ executable, authenticate, onChange, onRejected })
       watcher.child = child;
       let listening = false;
       let renew = false;
-      let unsupported = false;
       let watchdog = setTimeout(() => child.kill(), connectTimeout);
       const lines = createInterface({ input: child.stdout });
       lines.on("line", (event) => {
         if (!current()) return;
         if (event === "unsupported") {
-          unsupported = true;
+          watcher.unsupported = true;
         } else if (event === "sign-in-rejected") {
           onRejected(id);
         } else if (event === "listening") {
@@ -67,7 +72,7 @@ function createInboxWatchers({ executable, authenticate, onChange, onRejected })
         clearTimeout(watchdog);
         lines.close();
         watcher.child = undefined;
-        if (!unsupported) retry(watcher, renew);
+        if (!watcher.unsupported) retry(watcher, renew);
       });
       child.on("error", () => {});
       child.stdin.on("error", () => {});
@@ -90,10 +95,14 @@ function createInboxWatchers({ executable, authenticate, onChange, onRejected })
         }
       }
       for (const account of next.values()) {
-        const watcher = { account, failures: 0 };
-        watchers.set(account.id, watcher);
-        void connect(watcher);
+        watch(account);
       }
+    },
+    // Connections rarely survive sleep, and a dead one can stay silent for a long time.
+    refresh() {
+      const active = [...watchers.values()].filter((watcher) => !watcher.unsupported);
+      for (const watcher of active) stop(watcher);
+      for (const { account } of active) watch(account);
     },
     stop() {
       for (const watcher of watchers.values()) stop(watcher);

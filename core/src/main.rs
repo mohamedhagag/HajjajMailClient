@@ -30,7 +30,7 @@ fn cache(db: &Connection, account: &str, folder: &str) -> Result<Value> {
     Ok(json!(messages))
 }
 
-fn run(input: &Value) -> Result<Value> {
+fn run(input: &Value, reusable: &mut mail::Reusable) -> Result<Value> {
     let command = required(input, "command")?;
     if command.starts_with("dav_") {
         return dav::execute(command, input);
@@ -47,9 +47,8 @@ fn run(input: &Value) -> Result<Value> {
     }
     if command == "folders" {
         let check_status = input["checkStatus"].as_bool().unwrap_or(false);
-        return mail::block_on(async {
-            let mut connection = mail::session(account, password).await?;
-            mail::folders(&mut connection, check_status).await
+        return reusable.with(account, password, async |connection| {
+            mail::folders(connection, check_status).await
         });
     }
     let mut db = Connection::open(required(input, "db")?)?;
@@ -83,11 +82,11 @@ fn run(input: &Value) -> Result<Value> {
         }
         "sync" => {
             let limit = input["limit"].as_u64().unwrap_or(100).clamp(100, 500) as usize;
-            let (validity, live_uids, messages) = mail::block_on(async {
-                let mut connection = mail::session(account, password).await?;
-                flush_flags(&db, &mut connection, id, folder).await?;
-                mail::sync(&mut connection, account, folder, &db, limit).await
-            })?;
+            let (validity, live_uids, messages) =
+                reusable.with(account, password, async |connection| {
+                    flush_flags(&db, connection, id, folder).await?;
+                    mail::sync(connection, account, folder, &db, limit).await
+                })?;
             let transaction = db.transaction()?;
             transaction.execute(
                 "DELETE FROM messages WHERE account=?1 AND folder=?2 AND validity<>?3",
@@ -124,9 +123,8 @@ fn run(input: &Value) -> Result<Value> {
             cache(&db, id, folder)
         }
         "mark_all_read" => {
-            mail::block_on(async {
-                let mut connection = mail::session(account, password).await?;
-                mail::mark_all_read(&mut connection, folder).await
+            reusable.with(account, password, async |connection| {
+                mail::mark_all_read(connection, folder).await
             })?;
             let transaction = db.transaction()?;
             transaction.execute(
@@ -141,18 +139,16 @@ fn run(input: &Value) -> Result<Value> {
             Ok(Value::Null)
         }
         "empty" => {
-            let deleted = mail::block_on(async {
-                let mut connection = mail::session(account, password).await?;
-                mail::delete_forever(&mut connection, folder, None).await
+            let deleted = reusable.with(account, password, async |connection| {
+                mail::delete_forever(connection, folder, None).await
             })?;
             forget(&mut db, id, folder, deleted.iter().copied())?;
             Ok(json!({ "deleted": deleted.len() }))
         }
         "delete" => {
             let (uids, validity) = cached_uids(&db, id, folder, input)?;
-            mail::block_on(async {
-                let mut connection = mail::session(account, password).await?;
-                mail::delete_forever(&mut connection, folder, Some((&uids, validity))).await
+            reusable.with(account, password, async |connection| {
+                mail::delete_forever(connection, folder, Some((&uids, validity))).await
             })?;
             forget(&mut db, id, folder, uids)?;
             Ok(Value::Null)
@@ -179,9 +175,8 @@ fn run(input: &Value) -> Result<Value> {
             if input["offline"] == true {
                 return Ok(json!({ "queued": true }));
             }
-            let outcome = mail::block_on(async {
-                let mut connection = mail::session(account, password).await?;
-                flush_flags(&db, &mut connection, id, folder).await
+            let outcome = reusable.with(account, password, async |connection| {
+                flush_flags(&db, connection, id, folder).await
             });
             Ok(json!({
                 "queued": outcome.is_err(),
@@ -190,9 +185,8 @@ fn run(input: &Value) -> Result<Value> {
         }
         "move" | "attachment" | "message_source" | "unsubscribe_headers" | "unsubscribe" => {
             let (uids, validity) = cached_uids(&db, id, folder, input)?;
-            let result = mail::block_on(async {
-                let mut connection = mail::session(account, password).await?;
-                mail::message_action(&mut connection, command, folder, &uids, validity, input).await
+            let result = reusable.with(account, password, async |connection| {
+                mail::message_action(connection, command, folder, &uids, validity, input).await
             })?;
             let uid = uids[0];
             if command == "unsubscribe" {
@@ -264,7 +258,7 @@ fn cached_uids(db: &Connection, id: &str, folder: &str, input: &Value) -> Result
             )
             .context("Sync this folder before editing the message")?;
         if *generation.get_or_insert(validity) != validity {
-            bail!("The mailbox changed. Sync it before trying again.");
+            bail!("The reusable changed. Sync it before trying again.");
         }
     }
     Ok((uids, generation.context("Invalid message ID")?))
@@ -360,16 +354,39 @@ fn main() {
         }
         return;
     }
+    if std::env::args().nth(1).as_deref() == Some("--serve") {
+        if serve().is_err() {
+            std::process::exit(1);
+        }
+        return;
+    }
     let result = (|| -> Result<Value> {
         let mut body = String::new();
         std::io::stdin().read_to_string(&mut body)?;
-        run(&serde_json::from_str(&body)?)
+        run(&serde_json::from_str(&body)?, &mut mail::Reusable::new()?)
     })();
-    let output = match result {
+    println!("{}", respond(result));
+}
+
+fn respond(result: Result<Value>) -> Value {
+    match result {
         Ok(data) => json!({ "ok": true, "data": data }),
         Err(error) => json!({
             "ok": false, "error": format!("{error:#}"), "code": error_code(&error),
         }),
-    };
-    println!("{output}");
+    }
+}
+
+/// Answers one JSON request per line, in order, until the app closes the pipe.
+fn serve() -> Result<()> {
+    let mut reusable = mail::Reusable::new()?;
+    let mut output = io::stdout().lock();
+    for line in io::stdin().lines() {
+        let result = serde_json::from_str(&line?)
+            .map_err(Into::into)
+            .and_then(|input| run(&input, &mut reusable));
+        writeln!(output, "{}", respond(result))?;
+        output.flush()?;
+    }
+    Ok(())
 }

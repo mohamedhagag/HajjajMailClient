@@ -12,6 +12,7 @@ const {
   screen,
   shell,
   clipboard,
+  powerMonitor,
 } = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs/promises");
@@ -23,8 +24,10 @@ const { readRegistration } = require("./oauth-registration.cjs");
 const { brokerUrl, createBroker, readBroker } = require("./gmail-broker.cjs");
 const { createStartup } = require("./startup.cjs");
 const { createInboxWatchers } = require("./imap-idle.cjs");
+const { createEngines, startError } = require("./engine.cjs");
 const { createLoginGuard } = require("./login-guard.cjs");
 const { menuTemplate } = require("./menu.cjs");
+const { createMailMarker, drawMarkers, trayLabel } = require("./tray-status.cjs");
 const { createUpdater } = require("./updates.cjs");
 const {
   readWindowState,
@@ -52,6 +55,7 @@ const activeNotifications = new Set();
 const updates = createUpdater({
   app,
   notify: (version) => {
+    refreshTray();
     if (!Notification.isSupported()) return;
     const notification = new Notification({
       title: `Hajjaj Mail ${version} is ready`,
@@ -112,6 +116,8 @@ const executable = () =>
     process.platform === "win32" ? "hajjaj-core.exe" : "hajjaj-core",
   );
 const publicAccounts = () => accounts.map(({ secret, ...account }) => account);
+const engines = createEngines({ executable, database });
+const mailMarker = createMailMarker();
 const loginGuard = createLoginGuard();
 const longOperations = new Set(["empty", "delete", "mark_all_read", "move"]);
 const inboxWatchers = createInboxWatchers({
@@ -152,10 +158,47 @@ function rejectSignIn(id) {
   if (account) loginGuard.rejected(account);
 }
 
+function refreshTray() {
+  if (!tray || quitting) return;
+  const { unread, fresh } = mailMarker.status();
+  const { phase, version } = updates.status();
+  const update = phase === "ready" ? version : null;
+  const base = nativeImage.createFromPath(path.join(__dirname, "../assets/tray.png"));
+  const { width, height } = base.getSize();
+  tray.setImage(
+    nativeImage.createFromBitmap(
+      drawMarkers(base.toBitmap(), width, height, { mail: fresh, update }),
+      { width, height },
+    ),
+  );
+  tray.setToolTip(trayLabel({ unread, update }));
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: "Open Hajjaj Mail", click: reveal },
+      action("New message", "compose"),
+      action("Sync mail", "sync"),
+      { type: "separator" },
+      ...(update
+        ? [
+            {
+              label: `Restart to update to ${update}`,
+              click: () =>
+                updates.install().catch((error) =>
+                  dialog.showErrorBox("The update could not be installed", error.message),
+                ),
+            },
+            { type: "separator" },
+          ]
+        : []),
+      { role: "quit" },
+    ]),
+  );
+}
+
 async function runMail(input) {
   const { id } = input.account;
   try {
-    const result = await run(input, longOperations.has(input.command) ? 600_000 : undefined);
+    const result = await engines.run(input, longOperations.has(input.command) ? 600_000 : undefined);
     if (result?.code === "sign-in-rejected") rejectSignIn(id);
     else if (!result?.queued) loginGuard.accepted(id);
     return result;
@@ -193,14 +236,7 @@ function run(input, timeoutMs = 90_000) {
     });
     child.on("error", (error) => {
       clearTimeout(timeout);
-      if (error.code === "ENOENT" && process.platform === "win32" && process.env.PORTABLE_EXECUTABLE_FILE) {
-        reject(new Error(
-          "The portable mail engine is missing. Quit Hajjaj Mail from the tray, then reopen the portable EXE.",
-          { cause: error },
-        ));
-        return;
-      }
-      reject(error);
+      reject(startError(error));
     });
     child.on("close", () => {
       clearTimeout(timeout);
@@ -479,6 +515,11 @@ function createWindow(startInTray, savedState) {
     app.quit();
   });
   if (savedState?.maximized) window.once("show", () => window.maximize());
+  window.on("focus", () => {
+    if (!mailMarker.status().fresh) return;
+    mailMarker.seen();
+    refreshTray();
+  });
   window.on("close", (event) => {
     saveWindowState(windowStateFile(), window);
     if (!quitting && tray) {
@@ -491,16 +532,7 @@ function createWindow(startInTray, savedState) {
       path.join(__dirname, "../assets/tray.png"),
     );
     tray = new Tray(trayIcon);
-    tray.setToolTip("Hajjaj Mail");
-    tray.setContextMenu(
-      Menu.buildFromTemplate([
-        { label: "Open Hajjaj Mail", click: reveal },
-        action("New message", "compose"),
-        action("Sync mail", "sync"),
-        { type: "separator" },
-        { role: "quit" },
-      ]),
-    );
+    refreshTray();
     tray.on("click", () => {
       if (window.isVisible() && !window.isMinimized()) {
         saveWindowState(windowStateFile(), window);
@@ -801,6 +833,7 @@ function installHandlers() {
   handle("account-remove", async (id) => {
     const account = accounts.find((item) => item.id === id);
     if (!account) return publicAccounts();
+    engines.stop(id);
     await schedule(id, () => run({ command: "purge", account: { id } }));
     loginGuard.accepted(id);
     return writeAccounts((items) => items.filter((item) => item.id !== id));
@@ -897,7 +930,8 @@ function installHandlers() {
   });
   handle("unread", (count) => {
     if (!Number.isSafeInteger(count) || count < 0) return;
-    tray?.setToolTip(count ? `Hajjaj Mail — ${count} unread` : "Hajjaj Mail");
+    mailMarker.count(count, window.isFocused());
+    refreshTray();
     app.setBadgeCount(count);
   });
 }
@@ -918,6 +952,7 @@ else {
     quitting = true;
     updates.discard();
     inboxWatchers.stop();
+    engines.stop();
   });
   app.on("activate", () => {
     if (window && !quitting) reveal();
@@ -953,6 +988,10 @@ else {
         savedWindow,
       );
       inboxWatchers.reconcile(accounts);
+      powerMonitor.on("resume", () => {
+        engines.refresh();
+        inboxWatchers.refresh();
+      });
       setInterval(flushOutbox, 15000).unref();
       setTimeout(() => void updates.check(), 10000).unref();
       setInterval(() => void updates.check(), 4 * 60 * 60 * 1000).unref();

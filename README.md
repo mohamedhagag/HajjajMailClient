@@ -28,7 +28,7 @@ npm start
 
 Run `npm test` to check types and run the JavaScript tests, and `cargo test --manifest-path core/Cargo.toml` to test the mail engine.
 
-Open **Settings → Accounts → Add account** to connect a mailbox. The sample workspace is available before you connect your first account. Use **Settings → Appearance** for light, dark, or system colors, and press **?** to open the keyboard shortcut guide. Close the window to leave it running in the tray. Choose **Quit** in the tray menu to stop background mail checks and reminders.
+Open **Settings → Accounts → Add account** to connect a mailbox. The sample workspace is available before you connect your first account. Use **Settings → Appearance** for light, dark, or system colors, and press **?** to open the keyboard shortcut guide. Close the window to leave it running in the tray. A red dot on the tray icon marks mail that arrived since you last opened the window, and a green dot means an update is ready to install from the tray menu. Choose **Quit** in the tray menu to stop background mail checks and reminders.
 
 Run `npm run web` to work on the sample workspace in a browser. Live accounts, the tray, and native notifications are available in the desktop app. Run `npm run package` to make an unpacked desktop build for the current OS and architecture.
 
@@ -121,6 +121,8 @@ Replies open in the rich text editor and keep the original message’s formattin
 Right-click a message for **Mark as spam**, **Not spam**, **Move to folder…**, and more. Ctrl-click or Shift-click messages, or use their checkboxes, to act on several at once.
 
 Right-click **Spam** or **Trash** and choose **Empty** to permanently delete everything in that folder on the mail server. In those folders, **Delete** removes the selected messages permanently. Both ask for confirmation.
+
+Hajjaj Mail keeps one signed-in connection open per account for syncing and mail actions. It reconnects by itself after sleep or a network change.
 
 If a server rejects your password, background sign-ins pause for increasing periods so repeated attempts don’t lock the mailbox. Update the password or choose **Sync mail** to try again right away.
 

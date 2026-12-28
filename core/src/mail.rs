@@ -24,7 +24,7 @@ use std::{
     fmt,
     future::Future,
     pin::Pin,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -49,6 +49,87 @@ impl fmt::Display for SignInRejected {
     }
 }
 impl std::error::Error for SignInRejected {}
+
+/// Reuse without a check is limited to requests that follow each other closely.
+const FRESH: Duration = Duration::from_secs(3);
+const CHECK_TIMEOUT: Duration = Duration::from_secs(5);
+
+struct Open {
+    connection: Connection,
+    owner: Value,
+    used: SystemTime,
+}
+
+/// Keeps the signed-in connection between requests.
+pub struct Reusable {
+    runtime: tokio::runtime::Runtime,
+    open: Option<Open>,
+}
+
+impl Reusable {
+    pub fn new() -> Result<Self> {
+        Ok(Self {
+            runtime: tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?,
+            open: None,
+        })
+    }
+
+    /// Runs `work` on a signed-in connection. A failure closes the connection, because
+    /// unread responses could otherwise be taken for the answer to the next request.
+    pub fn with<T>(
+        &mut self,
+        account: &Value,
+        password: &str,
+        work: impl AsyncFnOnce(&mut Connection) -> Result<T>,
+    ) -> Result<T> {
+        let owner = identity(account, password);
+        let previous = self.open.take().filter(|open| open.owner == owner);
+        let (connection, result) = self.runtime.block_on(async {
+            let mut connection = match reuse(previous).await {
+                Some(connection) => connection,
+                None => session(account, password).await?,
+            };
+            let result = work(&mut connection).await?;
+            anyhow::Ok((connection, result))
+        })?;
+        self.open = Some(Open {
+            connection,
+            owner,
+            used: SystemTime::now(),
+        });
+        Ok(result)
+    }
+}
+
+/// What a connection was opened with. OAuth tokens change hourly while a session stays valid.
+fn identity(account: &Value, password: &str) -> Value {
+    let secret = account["provider"].is_null().then_some(password);
+    json!([
+        account["id"],
+        account["imapHost"],
+        account["imapPort"],
+        account["imapMode"],
+        account["username"],
+        account["provider"],
+        secret,
+    ])
+}
+
+async fn reuse(open: Option<Open>) -> Option<Connection> {
+    let Open {
+        mut connection,
+        used,
+        ..
+    } = open?;
+    // Wall-clock time also advances during sleep, unlike a monotonic clock on Linux.
+    if used.elapsed().is_ok_and(|idle| idle < FRESH) {
+        return Some(connection);
+    }
+    let alive = tokio::time::timeout(CHECK_TIMEOUT, perform(&mut connection, "NOOP")).await;
+    matches!(alive, Ok(Ok(()))).then_some(connection)
+}
 
 pub fn block_on<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
     tokio::runtime::Builder::new_current_thread()
@@ -219,6 +300,10 @@ fn port(account: &Value, key: &str) -> Result<u16> {
 
 pub async fn folders(connection: &mut Connection, check_status: bool) -> Result<Value> {
     let mut result = Vec::new();
+    if check_status {
+        // Servers may report old numbers for the open folder. INBOX is skipped below.
+        connection.examine("INBOX").await?;
+    }
     for listed in list(connection).await? {
         let selectable = !listed.attributes.iter().any(|value| {
             let flag = value.trim_start_matches('\\');
