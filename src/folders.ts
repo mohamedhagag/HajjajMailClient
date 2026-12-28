@@ -73,3 +73,55 @@ export function findFolder(folders: FolderEntry[], name: string) {
     selectable.find((folder) => folder.name.toLowerCase() === name.toLowerCase())
   );
 }
+
+/** The newest message a person has had the chance to see in a folder. */
+export type SeenMail = { generation?: string; uid: number };
+type Arrival = { id: string; uid?: number; read: boolean; messageId?: string };
+
+const newestMail = (messages: Arrival[]): SeenMail =>
+  messages.reduce<SeenMail>(
+    (newest, { id, uid = 0 }) =>
+      uid > newest.uid ? { uid, generation: id.slice(0, id.lastIndexOf(":")) } : newest,
+    { uid: 0 },
+  );
+
+/** Whether new mail in this folder deserves attention. Copies, sent mail and trash do not. */
+export function highlightsNewMail(folder: FolderEntry) {
+  const special = specialFolder(folder);
+  if (special === "Sent" || special === "Drafts" || special === "Trash") return false;
+  return special !== null || receivesMail(folder);
+}
+
+/** Counts unread messages that arrived after the folder was last open. */
+export const newMailCount = (messages: Arrival[] = [], seen?: SeenMail) =>
+  seen ? messages.filter((item) => !item.read && (item.uid ?? 0) > seen.uid).length : 0;
+
+/** Marks everything in the folder as seen. */
+export function seeMail(messages: Arrival[] = [], seen?: SeenMail): SeenMail {
+  const newest = newestMail(messages);
+  const renumbered = seen?.generation && newest.generation && seen.generation !== newest.generation;
+  return !seen || renumbered || newest.uid > seen.uid ? newest : seen;
+}
+
+/**
+ * Updates what counts as seen after a sync. The first sync and a renumbered folder
+ * start from what is there. Messages the person moved here are not new to them.
+ */
+export function trackMail(
+  messages: Arrival[],
+  seen: SeenMail | undefined,
+  movedHere: (messageId: string) => boolean,
+): SeenMail {
+  const latest = seeMail(messages, seen);
+  if (!seen || latest === seen || latest.uid <= seen.uid) return latest;
+  if (seen.generation && seen.generation !== latest.generation) return latest;
+  let uid = seen.uid;
+  const arrived = messages
+    .filter((item) => (item.uid ?? 0) > seen.uid)
+    .sort((a, b) => a.uid! - b.uid!);
+  for (const item of arrived) {
+    if (!item.messageId || !movedHere(item.messageId)) break;
+    uid = item.uid!;
+  }
+  return uid === seen.uid ? seen : { uid, generation: latest.generation };
+}

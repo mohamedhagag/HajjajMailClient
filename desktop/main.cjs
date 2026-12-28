@@ -435,7 +435,7 @@ function createWindow(startInTray, savedState) {
     icon,
     title: "Hajjaj Mail",
     show: false,
-    backgroundColor: "#211d3a",
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#18181b" : "#f7f7f8",
     frame: !hideTitleBar,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),

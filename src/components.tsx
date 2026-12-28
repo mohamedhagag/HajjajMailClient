@@ -188,16 +188,10 @@ export function Modal({
 }
 
 export function Avatar({ name, size = 38 }: { name: string; size?: number }) {
-  const palette = ["violet", "blue", "green", "rose", "amber", "teal"];
-  const color =
-    palette[
-      Array.from(name).reduce((sum, char) => sum + char.charCodeAt(0), 0) %
-        palette.length
-    ];
   return (
     <span
       aria-hidden="true"
-      className={`avatar ${color}`}
+      className="avatar"
       style={{ width: size, height: size }}
     >
       {name

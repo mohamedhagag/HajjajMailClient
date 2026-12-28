@@ -10,10 +10,10 @@ Download Hajjaj Mail from [GitHub Releases](https://github.com/mohamedhagag/Hajj
 
 | Platform | Download | How to open |
 | --- | --- | --- |
-| Linux x86-64 | [v0.5.48 AppImage](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.48/Hajjaj-Mail-0.5.48-x86_64.AppImage) | Make it executable in your file manager, then open it. |
-| Windows x64 | [v0.5.48 Setup EXE](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.48/Hajjaj-Mail-0.5.48-x64-Setup.exe) | Run it once to install and launch Hajjaj Mail and create shortcuts. |
-| macOS Apple Silicon | [v0.5.48 ARM64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.48/Hajjaj-Mail-0.5.48-macOS-arm64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
-| macOS Intel | [v0.5.48 x64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.48/Hajjaj-Mail-0.5.48-macOS-x64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
+| Linux x86-64 | [v0.5.49 AppImage](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.49/Hajjaj-Mail-0.5.49-x86_64.AppImage) | Make it executable in your file manager, then open it. |
+| Windows x64 | [v0.5.49 Setup EXE](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.49/Hajjaj-Mail-0.5.49-x64-Setup.exe) | Run it once to install and launch Hajjaj Mail and create shortcuts. |
+| macOS Apple Silicon | [v0.5.49 ARM64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.49/Hajjaj-Mail-0.5.49-macOS-arm64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
+| macOS Intel | [v0.5.49 x64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.49/Hajjaj-Mail-0.5.49-macOS-x64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
 
 These downloads use hosted Gmail sign-in. You don’t need to create or enter an OAuth client ID. The [build guide](docs/builds.md) covers packaging for Windows, Linux, and macOS.
 
@@ -119,6 +119,8 @@ Replies open in the rich text editor and keep the original message’s formattin
 ## Organize mail
 
 Right-click a message for **Mark as spam**, **Not spam**, **Move to folder…**, and more. Ctrl-click or Shift-click messages, or use their checkboxes, to act on several at once.
+
+Folders with mail that arrived since you last opened them appear in bold with a colored count. Right-click a folder and choose **Hide from sidebar** to tuck it away. It returns when new mail arrives, and hides again after you open it and move on. Hidden folders keep syncing. Choose **hidden folders** at the end of the list to see them all, then right-click one and choose **Show in sidebar** to bring it back. Sent and Trash stay hidden, because mail there isn’t new.
 
 Right-click **Spam** or **Trash** and choose **Empty** to permanently delete everything in that folder on the mail server. In those folders, **Delete** removes the selected messages permanently. Both ask for confirmation.
 

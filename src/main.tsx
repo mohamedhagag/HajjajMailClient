@@ -46,6 +46,9 @@ import {
   Settings,
   Square,
   Star,
+  Eye,
+  EyeOff,
+  Folder as FolderIcon,
   FolderInput,
   ListChecks,
   OctagonAlert,
@@ -133,9 +136,14 @@ import {
   findFolder,
   folderLabel,
   receivesMail,
+  highlightsNewMail,
+  newMailCount,
+  seeMail,
   selectableFolder,
   specialFolder,
+  trackMail,
   type FolderEntry,
+  type SeenMail,
 } from "./folders";
 import {
   legacyDrafts,
@@ -170,7 +178,7 @@ const labels: Record<string, string> = {
   Trash: "Trash",
 };
 const stylesFor = (name: string) =>
-  folderIcons[name as keyof typeof folderIcons] || Inbox;
+  folderIcons[name as keyof typeof folderIcons] || FolderIcon;
 const folderSyncInterval = 60_000;
 const folderFullRefreshInterval = 10 * folderSyncInterval;
 const messageSortOptions = {
@@ -301,6 +309,11 @@ function App() {
     stored("demoEnabled", true),
   );
   const [folders, setFolders] = useState<Record<string, Folder[]>>({});
+  const [hiddenFolders, setHiddenFolders] = useState(() => stored<string[]>("hiddenFolders", []));
+  const [revealHidden, setRevealHidden] = useState(false);
+  const [seenMail, setSeenMail] = useState(() => stored<Record<string, SeenMail>>("seenMail", {}));
+  useEffect(() => persist("hiddenFolders", hiddenFolders), [hiddenFolders]);
+  useEffect(() => persist("seenMail", seenMail), [seenMail]);
   const [view, setView] = useState<View>("mail");
   const [folder, setFolder] = useState("INBOX");
   const [accountId, setAccountId] = useState("");
@@ -427,6 +440,7 @@ function App() {
   const folderCheckpoints = useRef(new Map<string, { state: string; refreshedAt: number }>());
   const newestFolderMail = useRef(new Map<string, { generation?: string; uid: number }>());
   const recentNotifications = useRef(new Set<string>());
+  const movedMessages = useRef(new Set<string>());
   const folderRefreshes = useRef(new Map<string, Promise<void>>());
   const downloadLimits = useRef(new Map<string, number>());
   const pendingMessages = useRef(new Set<string>());
@@ -496,6 +510,57 @@ function App() {
         sum + (mail[key(account.id, actualFolder(account, name))] || [])
           .filter((message) => !message.read).length,
       0,
+    );
+  }
+  /** The server folders behind a sidebar entry. Starred, Drafts and Outbox have none. */
+  const serverFolders = (name: string) =>
+    ["Starred", "Drafts", "Outbox"].includes(name)
+      ? []
+      : activeAccounts.flatMap((account) => {
+          const target = actualFolder(account, name);
+          return target ? [{ account, target, tag: key(account.id, target) }] : [];
+        });
+  const newInFolder = (name: string) =>
+    serverFolders(name).reduce((sum, { account, target, tag }) => {
+      const entry = folders[account.id]?.find((item) => item.name === target);
+      const highlighted = target === "INBOX" || (entry && highlightsNewMail(entry));
+      return highlighted ? sum + newMailCount(mail[tag], seenMail[tag]) : sum;
+    }, 0);
+  const isHidden = (name: string) => {
+    const targets = serverFolders(name);
+    return targets.length > 0 && targets.every(({ tag }) => hiddenFolders.includes(tag));
+  };
+  function markFolderSeen(name: string) {
+    const targets = serverFolders(name).filter(({ tag }) => mail[tag]);
+    setSeenMail((current) => {
+      const changed = targets.flatMap(({ tag }) => {
+        const seen = seeMail(mail[tag], current[tag]);
+        return seen === current[tag] ? [] : [[tag, seen] as const];
+      });
+      return changed.length ? { ...current, ...Object.fromEntries(changed) } : current;
+    });
+  }
+  const markOpenFolderSeen = useEffectEvent(() => {
+    if (view === "mail" && document.hasFocus()) markFolderSeen(folder);
+  });
+  useEffect(() => {
+    markOpenFolderSeen();
+    window.addEventListener("focus", markOpenFolderSeen);
+    return () => window.removeEventListener("focus", markOpenFolderSeen);
+  }, [view, folder, activeAccounts, folders, mail]);
+  function setFolderHidden(name: string, hidden: boolean) {
+    const tags = serverFolders(name).map(({ tag }) => tag);
+    setHiddenFolders((current) => [
+      ...current.filter((tag) => !tags.includes(tag)),
+      ...(hidden ? tags : []),
+    ]);
+    if (!hidden) return;
+    markFolderSeen(name);
+    if (folder === name) switchFolder("INBOX");
+    feedback(
+      name === "Sent" || name === "Trash"
+        ? `${folderTitle(name)} is hidden`
+        : `${folderTitle(name)} is hidden until new mail arrives`,
     );
   }
   const trayUnread = useMemo(() => {
@@ -757,10 +822,16 @@ function App() {
         })),
       };
     });
+    const track = (messages: Message[]) => setSeenMail((current) => {
+      const seen = trackMail(messages, current[cacheKey],
+        (id) => movedMessages.current.has(key(cacheKey, id)));
+      return seen === current[cacheKey] ? current : { ...current, [cacheKey]: seen };
+    });
     const refresh = (async () => {
       if (!newestFolderMail.current.has(cacheKey)) {
         const cached = await desktop.core<Message[]>("cache", account.id, { folder: name });
         apply(cached);
+        if (cached.length) track(cached);
       }
       const refreshed = await desktop.core<Message[]>("sync", account.id, {
         folder: name,
@@ -768,6 +839,7 @@ function App() {
         manual,
       });
       apply(refreshed);
+      track(refreshed);
       notifyFolderMail(cacheKey, account, name, refreshed, announce, label);
     })().finally(() => folderRefreshes.current.delete(cacheKey));
     folderRefreshes.current.set(cacheKey, refresh);
@@ -1443,6 +1515,9 @@ function App() {
           `No ${folderTitle(destination).toLowerCase()} folder was found on this account`,
         );
       if (target === source) throw new Error("The message is already in this folder.");
+      for (const item of group)
+        if (item.messageId)
+          movedMessages.current.add(key(key(accountId, target), item.messageId));
       await desktop.core("move", accountId, { folder: source, uids, destination: target });
       removeFromView(group, () => null);
       // Refresh the destination on the next background sync.
@@ -1998,6 +2073,15 @@ function App() {
         run: () => void markAllRead(name),
       });
     }
+    if (name !== "INBOX" && serverFolders(name).length) {
+      const hidden = isHidden(name);
+      options.push({
+        label: hidden ? "Show in sidebar" : "Hide from sidebar",
+        icon: hidden ? <Eye size={16} /> : <EyeOff size={16} />,
+        run: () => setFolderHidden(name, !hidden),
+        divider: true,
+      });
+    }
     if (canEmpty(name)) {
       options.push({
         label: `Empty ${folderTitle(name)}…`,
@@ -2300,6 +2384,19 @@ function App() {
       ),
   );
 
+  const folderEntries = [...canonical, ...otherFolders].map((name) => ({
+    name,
+    fresh: newInFolder(name),
+    hidden: isHidden(name),
+  }));
+  const concealed = folderEntries.filter(
+    ({ name, fresh, hidden }) => hidden && !fresh && !(view === "mail" && folder === name),
+  );
+  const listedFolders = revealHidden
+    ? folderEntries
+    : folderEntries.filter((entry) => !concealed.includes(entry));
+  const firstOther = listedFolders.find(({ name }) => otherFolders.includes(name))?.name;
+
   function controlWindow(action: TitleBarAction) {
     void desktop?.titleBarAction(action).catch((reason) => feedback(describeError(reason)));
   }
@@ -2502,6 +2599,36 @@ function App() {
           <div className="sidebar-controls">
             <button
               type="button"
+              className="account-pick account-selector"
+              aria-label={`Switch account, ${selectedAccountLabel}`}
+              aria-haspopup="menu"
+              aria-expanded={contextMenu?.label === "Accounts"}
+              title={`Switch account · ${selectedAccountLabel}`}
+              style={
+                selectedAccount
+                  ? entityStyle(accountColors.color(selectedAccount.id))
+                  : undefined
+              }
+              onClick={(event) => toggleAccountDropdown(event.currentTarget)}
+              onKeyDown={(event) => {
+                if (event.key !== "ArrowDown") return;
+                event.preventDefault();
+                if (contextMenu?.label !== "Accounts")
+                  toggleAccountDropdown(event.currentTarget);
+              }}
+            >
+              {selectedAccount ? (
+                <Avatar name={selectedAccount.name} size={24} />
+              ) : (
+                <Layers size={17} />
+              )}
+              <span className="account-selector-label">
+                {selectedAccountLabel}
+              </span>
+              {!sidebarCollapsed && <ChevronDown size={14} />}
+            </button>
+            <button
+              type="button"
               className="tool sidebar-toggle"
               title={sidebarToggleLabel}
               aria-label={sidebarToggleLabel}
@@ -2516,36 +2643,6 @@ function App() {
               )}
             </button>
           </div>
-          <button
-            type="button"
-            className="account-pick account-selector"
-            aria-label={`Switch account, ${selectedAccountLabel}`}
-            aria-haspopup="menu"
-            aria-expanded={contextMenu?.label === "Accounts"}
-            title={`Switch account · ${selectedAccountLabel}`}
-            style={
-              selectedAccount
-                ? entityStyle(accountColors.color(selectedAccount.id))
-                : undefined
-            }
-            onClick={(event) => toggleAccountDropdown(event.currentTarget)}
-            onKeyDown={(event) => {
-              if (event.key !== "ArrowDown") return;
-              event.preventDefault();
-              if (contextMenu?.label !== "Accounts")
-                toggleAccountDropdown(event.currentTarget);
-            }}
-          >
-            {selectedAccount ? (
-              <Avatar name={selectedAccount.name} size={24} />
-            ) : (
-              <Layers size={17} />
-            )}
-            <span className="account-selector-label">
-              {selectedAccountLabel}
-            </span>
-            {!sidebarCollapsed && <ChevronDown size={14} />}
-          </button>
           {!deskToolbar && (
             <button className="compose-button" title="Compose" aria-label="Compose" onClick={() => openComposer()}>
               <PencilLine size={18} />
@@ -2556,48 +2653,61 @@ function App() {
             <span>Mailbox</span>
           </div>
           <nav className="folder-list">
-            {[...canonical, ...otherFolders].map((name) => {
+            {listedFolders.map(({ name, fresh, hidden }) => {
               const Icon = stylesFor(name);
+              const title = folderTitle(name);
+              const open = view === "mail" && folder === name;
               const unreadCount = unreadInFolder(name);
+              const count =
+                name === "Outbox" ? outbox.length
+                : name === "Drafts" ? drafts.length
+                : unreadCount;
+              const detail = fresh > 0 ? `${fresh} new` : unreadCount > 0 ? `${unreadCount} unread` : "";
+              const showActions = (event: ReactMouseEvent<HTMLElement> | ReactKeyboardEvent<HTMLElement>) =>
+                openContext(event, `${title} actions`, folderActions(name));
               return (
-                <button
-                  key={name}
-                  className={
-                    view === "mail" && folder === name ? "selected" : ""
-                  }
-                  aria-current={
-                    view === "mail" && folder === name ? "page" : undefined
-                  }
-                  title={unreadCount > 0 ? `${folderTitle(name)} (${unreadCount} unread)` : folderTitle(name)}
-                  aria-label={folderTitle(name)}
-                  onClick={() => switchFolder(name)}
-                  onContextMenu={(event) =>
-                    openContext(
-                      event,
-                      `${folderTitle(name)} actions`,
-                      folderActions(name),
-                    )
-                  }
-                  onKeyDown={(event) =>
-                    openContext(
-                      event,
-                      `${folderTitle(name)} actions`,
-                      folderActions(name),
-                    )
-                  }
-                >
-                  <Icon size={18} />
-                  <span>{folderTitle(name)}</span>
-                  {unreadCount > 0 && <small title={`${unreadCount} unread`}>{unreadCount}</small>}
-                  {name === "Outbox" && outbox.length > 0 && (
-                    <small>{outbox.length}</small>
+                <Fragment key={name}>
+                  {name === firstOther && (
+                    <div className="nav-caption">
+                      <span>Folders</span>
+                    </div>
                   )}
-                  {name === "Drafts" && drafts.length > 0 && (
-                    <small>{drafts.length}</small>
-                  )}
-                </button>
+                  <button
+                    className={[
+                      open && "selected",
+                      fresh > 0 && "has-new",
+                      hidden && "hidden-folder",
+                    ].filter(Boolean).join(" ")}
+                    aria-current={open ? "page" : undefined}
+                    title={detail ? `${title} (${detail})` : title}
+                    aria-label={fresh > 0 ? `${title}, ${detail}` : title}
+                    onClick={() => switchFolder(name)}
+                    onContextMenu={showActions}
+                    onKeyDown={showActions}
+                  >
+                    <Icon size={17} />
+                    <span>{title}</span>
+                    {count > 0 && <small>{count}</small>}
+                  </button>
+                </Fragment>
               );
             })}
+            {concealed.length > 0 && (
+              <button
+                type="button"
+                className="hidden-toggle"
+                aria-expanded={revealHidden}
+                title={revealHidden ? "Collapse hidden folders" : "Show hidden folders"}
+                onClick={() => setRevealHidden(!revealHidden)}
+              >
+                {revealHidden ? <EyeOff size={17} /> : <Eye size={17} />}
+                <span>
+                  {revealHidden
+                    ? "Collapse hidden folders"
+                    : `${concealed.length} hidden ${concealed.length === 1 ? "folder" : "folders"}`}
+                </span>
+              </button>
+            )}
           </nav>
           <div className="sidebar-bottom">
             <button
@@ -2856,7 +2966,7 @@ function App() {
                         <div
                           className={`mail-row ${current ? "current" : ""} ${!item.read ? "unread" : ""} ${picked.has(item.id) ? "picked" : ""}`}
                           style={
-                            item.accountId
+                            item.accountId && activeAccounts.length > 1
                               ? entityStyle(accountColors.color(item.accountId))
                               : undefined
                           }
