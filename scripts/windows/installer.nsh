@@ -34,3 +34,21 @@
   DeleteRegKey SHCTX "${HAJJAJ_MAIL_CAPABILITIES}"
   DeleteRegKey SHCTX "Software\Classes\${HAJJAJ_MAIL_PROGID}"
 !macroend
+
+; Windows can briefly lock files, for example while scanning them. The uninstaller
+; tries to delete each file once, so keep trying for up to 30 seconds.
+!macro customUnInstallSection
+  Section "-un.RemoveBusyFiles"
+    ${ifNot} ${isUpdated}
+      StrCpy $R0 0
+      ${While} ${FileExists} "$INSTDIR\*.*"
+        ${If} $R0 >= 60
+          ${ExitWhile}
+        ${EndIf}
+        Sleep 500
+        RMDir /r "$INSTDIR"
+        IntOp $R0 $R0 + 1
+      ${EndWhile}
+    ${endIf}
+  SectionEnd
+!macroend

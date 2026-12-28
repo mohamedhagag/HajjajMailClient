@@ -13,7 +13,7 @@ $menuLink = Join-Path ([Environment]::GetFolderPath("Programs")) "Hajjaj Mail.ln
 $command = "HKCU:\Software\Classes\HajjajMail.Url.Mailto\shell\open\command"
 
 function Assert($condition, $message) {
-  if (-not $condition) { throw $message }
+  if (-not $condition) { throw "Failed: $message" }
   Write-Host "ok: $message"
 }
 function Run($file, $arguments) {
@@ -35,13 +35,27 @@ function Check-Installed($folder) {
   Assert ((Get-ItemProperty $command).'(default)' -like "*$exe*") "email links open this copy"
   Assert (Test-Path $menuLink) "the Start menu shortcut exists"
 }
-function Uninstall($folder) {
-  Run (Join-Path $folder "Uninstall Hajjaj Mail.exe") @("/currentuser", "/S")
-  # The uninstaller continues from a temporary copy after the first process exits.
+function Uninstall($folder, [switch]$Busy) {
+  $exe = Join-Path $folder "Hajjaj Mail.exe"
+  $lock = $null
+  if ($Busy) { $lock = [IO.File]::Open((Join-Path $folder "resources\core\hajjaj-core.exe"), "Open", "Read", "Read") }
+  try {
+    # The uninstaller continues from a temporary copy after the first process exits.
+    Run (Join-Path $folder "Uninstall Hajjaj Mail.exe") @("/currentuser", "/S")
+    if ($Busy) {
+      $deadline = (Get-Date).AddSeconds(60)
+      while ((Test-Path $exe) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
+      Start-Sleep -Seconds 3
+      Assert (Test-Path $lock.Name) "a locked file outlasts the first attempt"
+    }
+  } finally {
+    if ($lock) { $lock.Dispose() }
+  }
   $deadline = (Get-Date).AddSeconds(60)
-  while (((Entries).Count -or (Test-Path (Join-Path $folder "Hajjaj Mail.exe"))) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+  while (((Entries).Count -or (Test-Path $folder)) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+  Get-ChildItem $folder -Recurse -Force -ErrorAction SilentlyContinue | Select-Object -First 20 | ForEach-Object { Write-Host "left behind: $($_.FullName)" }
   Assert ((Entries).Count -eq 0) "Windows no longer lists the app"
-  Assert (-not (Test-Path (Join-Path $folder "Hajjaj Mail.exe"))) "the app files are gone"
+  Assert (-not (Test-Path $folder)) "the app folder is gone"
   Assert (-not (Test-Path $command)) "the email link registration is gone"
 }
 
@@ -61,5 +75,5 @@ Assert (Test-Path $desktopLink) "a new installation adds a desktop shortcut"
 Run $Setup @("--updated", "/S")
 Check-Installed $custom
 Assert (-not (Test-Path $standard)) "an update stays in the chosen folder"
-Uninstall $custom
+Uninstall $custom -Busy
 Write-Host "Installer checks passed."
