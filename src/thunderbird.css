@@ -52,12 +52,7 @@
   gap: 15px;
   padding: 7px;
   border-inline-end: 1px solid var(--line);
-  background:
-    linear-gradient(90deg, transparent, light-dark(#0000000d, #ffffff05)),
-    light-dark(#f7f7f8, #111113);
-}
-:root[data-custom-background] .spaces-bar {
-  background: color-mix(in srgb, light-dark(#f7f7f8, #111113) 76%, var(--custom-background));
+  background: var(--panel);
 }
 .spaces {
   display: flex;
@@ -87,16 +82,23 @@
   background: var(--accent-strong);
   color: var(--on-accent);
 }
+:root[data-custom-title-bar] .spaces-bar button.active {
+  background: var(--tint);
+  color: var(--text);
+}
 [data-look="thunderbird"] .topbar {
   grid-template-columns: minmax(0, 1fr) minmax(0, 460px) minmax(max-content, 1fr);
   gap: 12px;
   padding: 0 6px 0 12px;
+}
+/* The workspace bar shares the title bar's color. */
+[data-look="thunderbird"] :is(.topbar, .spaces-bar) {
   --panel: light-dark(#f4f4f5, #1c1c1f);
 }
-:root[data-look="thunderbird"][data-custom-title-bar] .topbar {
+:root[data-look="thunderbird"][data-custom-title-bar] :is(.topbar, .spaces-bar) {
   --panel: var(--custom-title-bar);
 }
-:root[data-look="thunderbird"][data-custom-background]:not([data-custom-title-bar]) .topbar {
+:root[data-look="thunderbird"][data-custom-background]:not([data-custom-title-bar]) :is(.topbar, .spaces-bar) {
   --panel: color-mix(in srgb, light-dark(#f4f4f5, #1c1c1f) 76%, var(--custom-background));
 }
 [data-look="thunderbird"] .brand {
@@ -175,10 +177,18 @@
 }
 [data-look="thunderbird"] .compose-button {
   flex: 1;
+  min-width: 0;
   gap: 6px;
   margin: 0;
   padding: 0 10px;
   white-space: nowrap;
+}
+[data-look="thunderbird"] .compose-button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-look="thunderbird"] .compose-button svg {
+  flex: none;
 }
 [data-look="thunderbird"] .compose-button svg {
   width: 16px;
@@ -247,6 +257,9 @@
 }
 [data-look="thunderbird"] .folder-list :is([data-folder="Trash"], .hidden-toggle) {
   --folder-color: light-dark(#52525b, #e4e4e7);
+}
+[data-look="thunderbird"] .folder-list.account-folders button {
+  --folder-color: var(--account-icon);
 }
 [data-look="thunderbird"] .folder-list button small {
   min-width: 18px;
@@ -393,6 +406,17 @@
 [data-look="thunderbird"] [data-mail-layout="split"] .mail-row:is(.current, .picked) .mail-open {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 17%, var(--panel));
+}
+[data-look="thunderbird"] [data-mail-layout="split"] .mail-rows .mail-row.from-account {
+  background: none;
+  box-shadow: none;
+}
+[data-look="thunderbird"] [data-mail-layout="split"] .mail-rows .mail-row.from-account .mail-open {
+  border-color: color-mix(in srgb, var(--entity-color) calc(var(--account-tint) * 2), var(--line));
+  background: color-mix(in srgb, var(--entity-color) var(--account-tint), var(--panel));
+}
+[data-look="thunderbird"] [data-mail-layout="split"] .mail-rows .mail-row.from-account:is(.current, .picked) .mail-open {
+  border-color: var(--entity-color);
 }
 [data-look="thunderbird"] [data-mail-layout="split"] .row-star {
   top: 29px;
@@ -544,7 +568,7 @@
 
 @media (max-width: 1200px) {
   [data-look="thunderbird"] .workspace {
-    --sidebar-width: 190px;
+    --sidebar-width: 226px;
     --default-message-list-width: 310px;
   }
 }

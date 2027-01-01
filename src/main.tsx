@@ -1967,6 +1967,8 @@ function App() {
     setMore(false);
   }
   const selectedAccount = accounts.find((account) => account.id === accountId);
+  // Folders shown for several accounts together have no single account color.
+  const folderAccount = selectedAccount || (accounts.length === 1 ? accounts[0] : undefined);
   const selectedAccountLabel =
     selectedAccount?.name ||
     (accounts.length ? "All accounts" : "Sample workspace");
@@ -2900,7 +2902,10 @@ function App() {
           <div className="nav-caption">
             <span>Mailbox</span>
           </div>
-          <nav className="folder-list">
+          <nav
+            className={`folder-list${folderAccount ? " account-folders" : ""}`}
+            style={folderAccount && entityStyle(accountColors.color(folderAccount.id))}
+          >
             {listedFolders.map(({ name, fresh, hidden }) => {
               const Icon = stylesFor(name);
               const title = folderTitle(name);
@@ -3224,9 +3229,9 @@ function App() {
                           <div className="group-title">{groupLabel}</div>
                         )}
                         <div
-                          className={`mail-row ${current ? "current" : ""} ${!item.read ? "unread" : ""} ${picked.has(item.id) ? "picked" : ""}`}
+                          className={`mail-row ${current ? "current" : ""} ${!item.read ? "unread" : ""} ${picked.has(item.id) ? "picked" : ""} ${item.accountId ? "from-account" : ""}`}
                           style={
-                            item.accountId && activeAccounts.length > 1
+                            item.accountId
                               ? entityStyle(accountColors.color(item.accountId))
                               : undefined
                           }

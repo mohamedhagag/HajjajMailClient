@@ -10,10 +10,10 @@ Download Hajjaj Mail from [GitHub Releases](https://github.com/mohamedhagag/Hajj
 
 | Platform | Download | How to open |
 | --- | --- | --- |
-| Linux x86-64 | [v0.5.53 AppImage](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.53/Hajjaj-Mail-0.5.53-x86_64.AppImage) | Make it executable in your file manager, then open it. |
-| Windows x64 | [v0.5.53 Setup EXE](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.53/Hajjaj-Mail-0.5.53-x64-Setup.exe) | Run it, choose a folder, and finish setup. You don’t need an administrator account. |
-| macOS Apple Silicon | [v0.5.53 ARM64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.53/Hajjaj-Mail-0.5.53-macOS-arm64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
-| macOS Intel | [v0.5.53 x64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.53/Hajjaj-Mail-0.5.53-macOS-x64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
+| Linux x86-64 | [v0.5.54 AppImage](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.54/Hajjaj-Mail-0.5.54-x86_64.AppImage) | Make it executable in your file manager, then open it. |
+| Windows x64 | [v0.5.54 Setup EXE](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.54/Hajjaj-Mail-0.5.54-x64-Setup.exe) | Run it, choose a folder, and finish setup. You don’t need an administrator account. |
+| macOS Apple Silicon | [v0.5.54 ARM64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.54/Hajjaj-Mail-0.5.54-macOS-arm64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
+| macOS Intel | [v0.5.54 x64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.54/Hajjaj-Mail-0.5.54-macOS-x64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
 
 These downloads use hosted Gmail sign-in. You don’t need to create or enter an OAuth client ID. The [build guide](docs/builds.md) covers packaging for Windows, Linux, and macOS.
 
@@ -46,7 +46,7 @@ Mailing list messages with unsubscribe headers show **Unsubscribe** beside the s
 
 Hajjaj Mail uses IMAP IDLE to show new Inbox mail within moments, including while the window is hidden in the tray. On servers that support IMAP NOTIFY, such as Dovecot, every folder is watched the same way. On other servers, up to three more folders per account are watched, and the remaining folders are checked every minute. Messages delivered by server-side filters appear in their folder and can trigger notifications there.
 
-In **Settings → Appearance → Mail layout**, choose **Split view**, **Wide inbox** for compact rows and a separate reader, or **Reading desk** for a command bar above the list and reader. The **Thunderbird** style follows the look of the Thunderbird 162 desktop app, with workspaces down the side and compact message cards. It works with every layout and with light and dark colors.
+In **Settings → Appearance → Mail layout**, choose **Split view**, **Wide inbox** for compact rows and a separate reader, or **Reading desk** for a command bar above the list and reader. The **Thunderbird** style follows the look of the Thunderbird 162 desktop app, with workspaces down the side in the title bar color and compact message cards. It works with every layout and with light and dark colors.
 
 ![Hajjaj Mail setup options for Gmail, Yahoo Mail, Zoho Mail, and other mail servers](docs/screenshots/accounts.png)
 
@@ -75,7 +75,7 @@ Calendar, Contacts, and Tasks each have a resource sidebar. Uncheck a calendar, 
 
 Open a `webcal://` or `.ics` link in an email, or choose **Add calendar link** in the Calendar sidebar, to preview a shared calendar. **Subscribe** adds it as a read-only calendar that updates every hour and stays available offline. Simple events can also be copied to **On this device**, where you can edit them. Hajjaj Mail contacts the address only after you choose **Open**.
 
-Accounts and calendars are assigned colors automatically. Change an account’s color in **Settings → Accounts**, or pick a calendar color in the Calendar sidebar.
+Accounts and calendars are assigned colors automatically, and messages in the list are tinted with their account’s color. Folder icons use it too when you view a single account. Change an account’s color in **Settings → Accounts**, or pick a calendar color in the Calendar sidebar.
 
 ![Hajjaj Mail monthly calendar and daily agenda in the dark theme](docs/screenshots/calendar.png)
 

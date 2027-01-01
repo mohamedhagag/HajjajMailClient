@@ -43,7 +43,7 @@ Build on a Mac with the Xcode command-line tools installed. `npm run package:rel
 
 The **Desktop builds** workflow runs when code is pushed to `main` and for pull requests. It checks types, formatting, and lints, and runs the tests. You can also run it from the **Actions** tab. It builds the AppImage on Linux, the installer on Windows, and both disk images on macOS. The Apple Silicon disk image is cross-compiled with Xcode on an Intel Mac runner. Preview downloads are available in the run's **Artifacts** section for seven days. Extract the downloaded artifact and make the AppImage executable before launching it.
 
-For a public release, commit matching versions in the npm and Rust manifests and their lockfiles. Then push a matching version tag such as `v0.5.53`. The workflow builds that exact version, uploads the four packages to a draft, and publishes after it checks the uploaded sizes and SHA-256 digests. It also verifies that both desktop updater assets match the rules used by Hajjaj Mail.
+For a public release, commit matching versions in the npm and Rust manifests and their lockfiles. Then push a matching version tag such as `v0.5.54`. The workflow builds that exact version, uploads the four packages to a draft, and publishes after it checks the uploaded sizes and SHA-256 digests. It also verifies that both desktop updater assets match the rules used by Hajjaj Mail.
 
 CI previews have unique versions that include the run number and attempt. Production installers get their version from the tag. The workflow uses the HTTPS Gmail broker address and keeps OAuth registration credentials on the server. macOS CI packages use ad-hoc signing.
 
