@@ -131,7 +131,7 @@ import {
 import { draftSignature, embedSignatureImages } from "./signature";
 import { Outbox } from "./outbox";
 import { UnsubscribeDialog } from "./unsubscribe-dialog";
-import { isCalendarLink } from "./calendar-feed";
+import { isCalendarFile, isCalendarLink } from "./calendar-feed";
 import { CalendarLinkDialog, useCalendarLinks } from "./calendar-links";
 import { draftFromMailto, MailBody, type MessageContentMenu } from "./mail-body";
 import { MessageListDivider } from "./message-list-divider";
@@ -2444,7 +2444,7 @@ function App() {
   }, []);
   const openLink = useEffectEvent((url: string) => {
     try {
-      if (isCalendarLink(url)) setOpenedCalendarLink(url);
+      if (isCalendarLink(url) || isCalendarFile(url)) setOpenedCalendarLink(url);
       else openComposer(draftFromMailto(url), true);
     } catch (reason) {
       feedback(describeError(reason));
@@ -3811,7 +3811,7 @@ function App() {
           subscribe={async (name, url) => {
             await calendarLinks.subscribe(name, url);
             setView("calendar");
-            feedback(`Subscribed to ${name}`);
+            feedback(isCalendarFile(url) ? `Added ${name}` : `Subscribed to ${name}`);
           }}
           copy={(copies) => {
             const added = copies.filter(

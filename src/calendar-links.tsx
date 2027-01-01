@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { CalendarPlus, ExternalLink } from "lucide-react";
-import { copyEvents, readFeed } from "./calendar-feed";
+import { copyEvents, isCalendarFile, readFeed } from "./calendar-feed";
 import { Modal } from "./components";
 import { describeError, desktop, persist, stored, type Collection, type Item } from "./data";
 
@@ -17,7 +17,16 @@ const collectionFor = (link: CalendarLink): Collection => ({
   linkId: link.id,
 });
 
-/** Read-only calendars that follow a link. Their files are kept by the desktop app. */
+const fileName = (address: string) => {
+  const name = new URL(address).pathname.split("/").pop() ?? "";
+  try {
+    return decodeURIComponent(name).replace(/\.[^.]+$/, "");
+  } catch {
+    return name;
+  }
+};
+
+/** Read-only calendars that follow a link, or hold a copy of a file. Their files are kept by the desktop app. */
 export function useCalendarLinks() {
   const [links, setLinks] = useState(() => stored<CalendarLink[]>("calendarLinks", []));
   const [items, setItems] = useState<Record<string, Item[]>>({});
@@ -34,7 +43,8 @@ export function useCalendarLinks() {
     const { items } = readFeed(data, collectionFor(link));
     setItems((all) => ({ ...all, [link.id]: items }));
   };
-  async function refresh(targets = current.current) {
+  // A calendar added from a file keeps the copy that was made then.
+  async function refresh(targets = current.current.filter((link) => !isCalendarFile(link.url))) {
     const bridge = desktop;
     if (!bridge || !targets.length) return;
     setLoading((count) => count + 1);
@@ -82,7 +92,17 @@ export function useCalendarLinks() {
     refresh: () => refresh(),
     has: (url: string) => links.some((link) => link.url === url),
     async subscribe(name: string, url: string) {
-      const link = { id: crypto.randomUUID(), name, url };
+      const id = crypto.randomUUID();
+      if (isCalendarFile(url)) {
+        if (!desktop) return;
+        const data = await desktop.refreshCalendarLink(id, url);
+        // Another file can take the same name later, so the calendar gets its own address.
+        const link = { id, name, url: `file:${id}` };
+        update([...current.current, link]);
+        show(link, data);
+        return;
+      }
+      const link = { id, name, url };
       update([...current.current, link]);
       await refresh([link]);
     },
@@ -116,6 +136,7 @@ export function CalendarLinkDialog({ address, close, has, subscribe, copy }: {
   const [error, setError] = useState("");
   const copies = useMemo(() => copyEvents(items ?? []), [items]);
   const link = url.trim();
+  const file = isCalendarFile(address);
   const subscribed = has(link);
   async function perform(action: () => Promise<void>) {
     if (busy) return;
@@ -132,21 +153,30 @@ export function CalendarLinkDialog({ address, close, has, subscribe, copy }: {
   const open = async () => {
     if (!desktop) throw new Error("Open the desktop app to use calendar links.");
     const feed = readFeed(await desktop.openCalendarLink(link), preview);
-    setName(feed.name || new URL(link).host);
+    setName(feed.name || (file ? fileName(link) : new URL(link).host));
     setItems(feed.items);
   };
+  const openFile = useEffectEvent(() => {
+    if (file) void perform(open);
+  });
+  useEffect(() => openFile(), []);
+  const add = async () => {
+    await subscribe(name.trim() || (file ? fileName(link) : new URL(link).host), link);
+    close();
+  };
+  const copyAll = () => {
+    copy(copies);
+    close();
+  };
+  const copyFirst = file && copies.length > 0;
   return (
-    <Modal title={items ? "Calendar" : "Open calendar link"} onClose={close}>
+    <Modal title={items || file ? "Calendar" : "Open calendar link"} onClose={close}>
       <form
         className="fields calendar-link"
         onSubmit={(event) => {
           event.preventDefault();
-          void perform(items
-            ? async () => {
-                await subscribe(name.trim() || new URL(link).host, link);
-                close();
-              }
-            : open);
+          if (items && copyFirst) copyAll();
+          else void perform(items ? add : open);
         }}
       >
         {items ? (
@@ -170,13 +200,21 @@ export function CalendarLinkDialog({ address, close, has, subscribe, copy }: {
               {items.length > 5 && <p className="subtle">and {items.length - 5} more</p>}
             </div>
             <p className="settings-description">
-              {subscribed
+              {file
+                ? copies.length > 0
+                  ? "Add to this device to edit, or keep the file as a separate read-only calendar."
+                  : items.length > 0
+                    ? "The file is added as a separate read-only calendar."
+                    : "This file has no events to add."
+                : subscribed
                 ? "You already subscribe to this calendar."
                 : "A subscription is read-only and updates every hour."}
-              {copies.length > 0 &&
+              {!file && copies.length > 0 &&
                 " A copy stays on this device. You can edit it, and it does not update."}
             </p>
           </>
+        ) : file ? (
+          !error && <p className="subtle">Opening {fileName(link)}…</p>
         ) : (
           <>
             <label>
@@ -216,18 +254,28 @@ export function CalendarLinkDialog({ address, close, has, subscribe, copy }: {
               type="button"
               className="quiet"
               disabled={busy}
-              onClick={() => {
-                copy(copies);
-                close();
-              }}
+              onClick={() => file ? void perform(add) : copyAll()}
             >
-              {copies.length === 1 ? "Copy event" : "Copy events"}
+              {file ? "Add as calendar" : copies.length === 1 ? "Copy event" : "Copy events"}
             </button>
           )}
-          <button className="primary" disabled={busy || (!!items && subscribed)}>
-            {items ? <CalendarPlus size={16} aria-hidden="true" /> : null}
-            {busy ? "Opening…" : items ? "Subscribe" : "Open"}
-          </button>
+          {(items || !file) && (
+            <button
+              className="primary"
+              disabled={busy || (!!items && (subscribed || (file && !items.length)))}
+            >
+              {items ? <CalendarPlus size={16} aria-hidden="true" /> : null}
+              {busy
+                ? "Opening…"
+                : !items
+                  ? "Open"
+                  : !file
+                    ? "Subscribe"
+                    : !copyFirst
+                      ? "Add calendar"
+                      : copies.length === 1 ? "Add event" : "Add events"}
+            </button>
+          )}
         </div>
       </form>
     </Modal>

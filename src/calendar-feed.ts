@@ -13,6 +13,9 @@ export function isCalendarLink(address: string) {
   }
 }
 
+/** Files opened with the app. Links in messages never lead to them. */
+export const isCalendarFile = (address: string) => /^file:/i.test(address);
+
 /** Reads a whole calendar file. Changed occurrences stay together with their series. */
 export function readFeed(data: string, collection: Collection) {
   let parsed;

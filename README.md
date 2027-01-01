@@ -10,10 +10,10 @@ Download Hajjaj Mail from [GitHub Releases](https://github.com/mohamedhagag/Hajj
 
 | Platform | Download | How to open |
 | --- | --- | --- |
-| Linux x86-64 | [v0.5.54 AppImage](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.54/Hajjaj-Mail-0.5.54-x86_64.AppImage) | Make it executable in your file manager, then open it. |
-| Windows x64 | [v0.5.54 Setup EXE](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.54/Hajjaj-Mail-0.5.54-x64-Setup.exe) | Run it, choose a folder, and finish setup. You don’t need an administrator account. |
-| macOS Apple Silicon | [v0.5.54 ARM64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.54/Hajjaj-Mail-0.5.54-macOS-arm64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
-| macOS Intel | [v0.5.54 x64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.54/Hajjaj-Mail-0.5.54-macOS-x64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
+| Linux x86-64 | [v0.5.55 AppImage](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.55/Hajjaj-Mail-0.5.55-x86_64.AppImage) | Make it executable in your file manager, then open it. |
+| Windows x64 | [v0.5.55 Setup EXE](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.55/Hajjaj-Mail-0.5.55-x64-Setup.exe) | Run it, choose a folder, and finish setup. You don’t need an administrator account. |
+| macOS Apple Silicon | [v0.5.55 ARM64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.55/Hajjaj-Mail-0.5.55-macOS-arm64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
+| macOS Intel | [v0.5.55 x64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.55/Hajjaj-Mail-0.5.55-macOS-x64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
 
 These downloads use hosted Gmail sign-in. You don’t need to create or enter an OAuth client ID. The [build guide](docs/builds.md) covers packaging for Windows, Linux, and macOS.
 
@@ -32,7 +32,7 @@ Open **Settings → Accounts → Add account** to connect a mailbox. The sample 
 
 Run `npm run web` to work on the sample workspace in a browser. Live accounts, the tray, and native notifications are available in the desktop app. Run `npm run package` to make an unpacked desktop build for the current OS and architecture.
 
-The Linux AppImage advertises `mailto:` and `webcal:` support when integrated into the desktop. Set Hajjaj Mail as your default email client in your desktop settings. On Windows, build and run the [Windows installer](docs/builds.md#windows) to register Hajjaj Mail for `MAILTO` and `WEBCAL`, then choose it under **Settings → Apps → Default apps**.
+The Linux AppImage advertises `mailto:`, `webcal:` and calendar file (`.ics`) support when integrated into the desktop. Set Hajjaj Mail as your default email client and calendar in your desktop settings. On Windows, build and run the [Windows installer](docs/builds.md#windows) to register Hajjaj Mail for `MAILTO`, `WEBCAL` and `.ics` files, then choose it under **Settings → Apps → Default apps**.
 
 Each build command increments the patch version once and keeps the npm and Rust manifests and lockfiles in sync. The Vite development server started with `npm run web` leaves the version alone.
 
@@ -73,7 +73,7 @@ Google asks for Gmail, Calendar, Contacts, and Tasks access in the same sign-in 
 
 Calendar, Contacts, and Tasks each have a resource sidebar. Uncheck a calendar, address book, or task list to hide it on this device. Check it again to resume showing and syncing it. A CalDAV collection that serves both events and tasks can be hidden independently in each view.
 
-Open a `webcal://` or `.ics` link in an email, or choose **Add calendar link** in the Calendar sidebar, to preview a shared calendar. **Subscribe** adds it as a read-only calendar that updates every hour and stays available offline. Simple events can also be copied to **On this device**, where you can edit them. Hajjaj Mail contacts the address only after you choose **Open**.
+Open a `webcal://` or `.ics` link in an email, or choose **Add calendar link** in the Calendar sidebar, to preview a shared calendar. **Subscribe** adds it as a read-only calendar that updates every hour and stays available offline. Simple events can also be copied to **On this device**, where you can edit them. Hajjaj Mail contacts the address only after you choose **Open**. You can also open an `.ics` file from your file manager, then add its events to **On this device** or keep it as a separate read-only calendar.
 
 Accounts and calendars are assigned colors automatically, and messages in the list are tinted with their account’s color. Folder icons use it too when you view a single account. Change an account’s color in **Settings → Accounts**, or pick a calendar color in the Calendar sidebar.
 

@@ -14,6 +14,7 @@
 !macroend
 
 !define HAJJAJ_MAIL_PROGID "HajjajMail.Url.Mailto"
+!define HAJJAJ_MAIL_CALENDAR_PROGID "HajjajMail.File.Calendar"
 !define HAJJAJ_MAIL_CAPABILITIES "Software\Hajjaj Mail\Capabilities"
 
 !macro customInstall
@@ -22,11 +23,17 @@
   WriteRegStr SHCTX "Software\Classes\${HAJJAJ_MAIL_PROGID}\DefaultIcon" "" '$INSTDIR\${APP_EXECUTABLE_FILENAME},0'
   WriteRegStr SHCTX "Software\Classes\${HAJJAJ_MAIL_PROGID}\shell\open\command" "" '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" -- "%1"'
 
+  WriteRegStr SHCTX "Software\Classes\${HAJJAJ_MAIL_CALENDAR_PROGID}" "" "Calendar file"
+  WriteRegStr SHCTX "Software\Classes\${HAJJAJ_MAIL_CALENDAR_PROGID}\DefaultIcon" "" '$INSTDIR\${APP_EXECUTABLE_FILENAME},0'
+  WriteRegStr SHCTX "Software\Classes\${HAJJAJ_MAIL_CALENDAR_PROGID}\shell\open\command" "" '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" -- "%1"'
+  WriteRegStr SHCTX "Software\Classes\.ics\OpenWithProgids" "${HAJJAJ_MAIL_CALENDAR_PROGID}" ""
+
   WriteRegStr SHCTX "${HAJJAJ_MAIL_CAPABILITIES}" "ApplicationName" "Hajjaj Mail"
-  WriteRegStr SHCTX "${HAJJAJ_MAIL_CAPABILITIES}" "ApplicationDescription" "Open email and calendar links in Hajjaj Mail."
+  WriteRegStr SHCTX "${HAJJAJ_MAIL_CAPABILITIES}" "ApplicationDescription" "Open email links, calendar links and calendar files in Hajjaj Mail."
   WriteRegStr SHCTX "${HAJJAJ_MAIL_CAPABILITIES}\URLAssociations" "mailto" "${HAJJAJ_MAIL_PROGID}"
   WriteRegStr SHCTX "${HAJJAJ_MAIL_CAPABILITIES}\URLAssociations" "webcal" "${HAJJAJ_MAIL_PROGID}"
   WriteRegStr SHCTX "${HAJJAJ_MAIL_CAPABILITIES}\URLAssociations" "webcals" "${HAJJAJ_MAIL_PROGID}"
+  WriteRegStr SHCTX "${HAJJAJ_MAIL_CAPABILITIES}\FileAssociations" ".ics" "${HAJJAJ_MAIL_CALENDAR_PROGID}"
   WriteRegStr SHCTX "Software\RegisteredApplications" "Hajjaj Mail" "${HAJJAJ_MAIL_CAPABILITIES}"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 !macroend
@@ -35,6 +42,8 @@
   DeleteRegValue SHCTX "Software\RegisteredApplications" "Hajjaj Mail"
   DeleteRegKey SHCTX "${HAJJAJ_MAIL_CAPABILITIES}"
   DeleteRegKey SHCTX "Software\Classes\${HAJJAJ_MAIL_PROGID}"
+  DeleteRegKey SHCTX "Software\Classes\${HAJJAJ_MAIL_CALENDAR_PROGID}"
+  DeleteRegValue SHCTX "Software\Classes\.ics\OpenWithProgids" "${HAJJAJ_MAIL_CALENDAR_PROGID}"
 !macroend
 
 ; Windows can briefly lock files, for example while scanning them. The uninstaller

@@ -23,7 +23,7 @@ const googleOrganizer = require("./google-organizer.cjs");
 const { davUrl, discoveryRecords } = require("./dav-discovery.cjs");
 const { readRegistration } = require("./oauth-registration.cjs");
 const { brokerUrl, createBroker, readBroker } = require("./gmail-broker.cjs");
-const { createCalendarLinks } = require("./calendar-link.cjs");
+const { calendarFile, createCalendarLinks } = require("./calendar-link.cjs");
 const { createStartup } = require("./startup.cjs");
 const { createMailWatchers } = require("./mail-watchers.cjs");
 const { createEngines } = require("./engine.cjs");
@@ -956,8 +956,12 @@ function installHandlers() {
   });
 }
 
-const appLinks = (args) => args.filter((arg) => /^(?:mailto|webcals?):/i.test(arg));
+const appLinks = (args, directory = process.cwd()) =>
+  args
+    .map((arg) => /^(?:mailto|webcals?):/i.test(arg) ? arg : calendarFile(arg, directory))
+    .filter(Boolean);
 function receiveLinks(links) {
+  for (const link of links) if (/^file:/i.test(link)) calendarLinks.allowFile(link);
   pendingLinks.push(...links);
   if (!links.length || !window || quitting) return;
   reveal();
@@ -966,14 +970,18 @@ function receiveLinks(links) {
 const launchLinks = appLinks(process.argv);
 if (!app.requestSingleInstanceLock({ appLinks: launchLinks })) app.quit();
 else {
-  pendingLinks.push(...launchLinks);
-  // macOS reports links with an event instead of an argument.
+  receiveLinks(launchLinks);
+  // macOS reports links and files with an event instead of an argument.
   app.on("open-url", (event, link) => {
     event.preventDefault();
     receiveLinks(appLinks([link]));
   });
-  app.on("second-instance", (_, args, _directory, data) => {
-    const links = appLinks(Array.isArray(data?.appLinks) ? data.appLinks : args);
+  app.on("open-file", (event, file) => {
+    event.preventDefault();
+    receiveLinks(appLinks([file]));
+  });
+  app.on("second-instance", (_, args, directory, data) => {
+    const links = appLinks(Array.isArray(data?.appLinks) ? data.appLinks : args, directory);
     if (!links.length && !args.includes("--start-in-tray") && window && !quitting) reveal();
     receiveLinks(links);
   });

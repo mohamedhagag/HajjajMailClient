@@ -1,5 +1,6 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { fileURLToPath, pathToFileURL } = require("node:url");
 
 const sizeLimit = 10 * 1024 * 1024;
 const timeout = 20_000;
@@ -21,6 +22,36 @@ function addresses(text) {
   if (url.protocol === "webcals:") return ["https:" + rest];
   if (url.protocol === "https:" || url.protocol === "http:") return [url.href];
   throw invalid;
+}
+
+/** The file: address of a calendar file given to the app as a path or address, or nothing. */
+function calendarFile(text, directory) {
+  if (typeof text !== "string" || text.startsWith("-")) return undefined;
+  try {
+    const file = /^file:/i.test(text)
+      ? fileURLToPath(text)
+      : /^[a-z][a-z\d+.-]+:/i.test(text)
+        ? ""
+        : path.resolve(directory, text);
+    return /\.(?:ics|ical)$/i.test(file) ? pathToFileURL(file).href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function readCalendarFile(address) {
+  let data;
+  try {
+    const file = fileURLToPath(address);
+    const details = await fs.stat(file);
+    if (!details.isFile()) throw new Error("Not a file.");
+    if (details.size <= sizeLimit) data = await fs.readFile(file, "utf8");
+  } catch {
+    throw new Error("This calendar file could not be opened.");
+  }
+  if (data === undefined) throw new Error("This calendar is larger than 10 MB.");
+  if (!/^\s*BEGIN:VCALENDAR/i.test(data)) throw new Error("This file is not a calendar.");
+  return data;
 }
 
 async function read(response) {
@@ -66,15 +97,23 @@ async function fetchCalendar(text, fetch) {
 
 // Keeps the last copy of each subscribed calendar for use without a connection.
 function createCalendarLinks({ directory, fetch }) {
+  // Only files that the system asked the app to open can be read.
+  const files = new Set();
+  const load = (address) => {
+    if (!/^file:/i.test(address)) return fetchCalendar(address, fetch);
+    if (!files.has(address)) throw new Error("This calendar file could not be opened.");
+    return readCalendarFile(address);
+  };
   const file = (id) => {
     if (typeof id !== "string" || !/^[\w-]{1,64}$/.test(id)) throw new Error("Unknown calendar.");
     return path.join(directory(), `${id}.ics`);
   };
   return {
-    open: (address) => fetchCalendar(address, fetch),
+    allowFile: (address) => files.add(address),
+    open: async (address) => load(address),
     async refresh(id, address) {
       const target = file(id);
-      const data = await fetchCalendar(address, fetch);
+      const data = await load(address);
       await fs.mkdir(directory(), { recursive: true, mode: 0o700 });
       await fs.writeFile(target + ".tmp", data, { mode: 0o600 });
       await fs.rename(target + ".tmp", target);
@@ -89,4 +128,4 @@ function createCalendarLinks({ directory, fetch }) {
   };
 }
 
-module.exports = { addresses, createCalendarLinks, fetchCalendar };
+module.exports = { addresses, calendarFile, createCalendarLinks, fetchCalendar };

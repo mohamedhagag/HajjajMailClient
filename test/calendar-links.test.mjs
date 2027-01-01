@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { after, test } from "node:test";
 import { createServer as createVite } from "vite";
 
 const require = createRequire(import.meta.url);
-const { addresses, createCalendarLinks } = require("../desktop/calendar-link.cjs");
+const { addresses, calendarFile, createCalendarLinks } = require("../desktop/calendar-link.cjs");
 
 process.env.TZ = "Europe/Berlin";
 globalThis.window = {};
@@ -66,6 +67,30 @@ test("calendars are downloaded, kept for offline use and removed", async (t) => 
   await links.remove("one");
   assert.equal(await links.saved("one"), "");
   await assert.rejects(async () => links.saved("../accounts"), /Unknown calendar/);
+});
+
+test("only calendar files opened with the app are read", async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "hajjaj-files-"));
+  const file = path.join(directory, "Team plan é#1.ics");
+  const address = pathToFileURL(file).href;
+  writeFileSync(file, calendar());
+  for (const given of [file, path.basename(file), address])
+    assert.equal(calendarFile(given, directory), address, given);
+  for (const given of ["--a.ics", "https://x.example/a.ics", "webcal://x.example/a.ics", "notes.txt", ".", undefined])
+    assert.equal(calendarFile(given, directory), undefined, given);
+  const links = createCalendarLinks({ directory: () => path.join(directory, "saved"), fetch });
+  await assert.rejects(links.open(address), /could not be opened/);
+  await assert.rejects(links.refresh("one", address), /could not be opened/);
+  links.allowFile(address);
+  assert.equal(await links.open(address), calendar());
+  await links.refresh("one", address);
+  assert.equal(await links.saved("one"), calendar());
+  writeFileSync(file, "hello");
+  await assert.rejects(links.open(address), /not a calendar/);
+  writeFileSync(file, "BEGIN:VCALENDAR" + "x".repeat(10 * 1024 * 1024));
+  await assert.rejects(links.open(address), /larger than 10 MB/);
+  rmSync(file);
+  await assert.rejects(links.open(address), /could not be opened/);
 });
 
 test("events keep their time zone, changes and name", () => {

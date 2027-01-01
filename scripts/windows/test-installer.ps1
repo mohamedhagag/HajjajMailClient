@@ -11,6 +11,7 @@ $standard = Join-Path $env:LOCALAPPDATA "Programs\hajjaj-mail"
 $desktopLink = Join-Path ([Environment]::GetFolderPath("Desktop")) "Hajjaj Mail.lnk"
 $menuLink = Join-Path ([Environment]::GetFolderPath("Programs")) "Hajjaj Mail.lnk"
 $command = "HKCU:\Software\Classes\HajjajMail.Url.Mailto\shell\open\command"
+$fileCommand = "HKCU:\Software\Classes\HajjajMail.File.Calendar\shell\open\command"
 
 function Assert($condition, $message) {
   if (-not $condition) { throw "Failed: $message" }
@@ -34,6 +35,8 @@ function Check-Installed($folder) {
   Assert ($entries[0].DisplayVersion -eq $version) "Windows lists version $version"
   Assert ((Get-ItemProperty $command).'(default)' -like "*$exe*") "email links open this copy"
   Assert ((Get-ItemProperty "HKCU:\Software\Hajjaj Mail\Capabilities\URLAssociations").webcal -eq "HajjajMail.Url.Mailto") "calendar links can open this copy"
+  Assert ((Get-ItemProperty "HKCU:\Software\Hajjaj Mail\Capabilities\FileAssociations").".ics" -eq "HajjajMail.File.Calendar") "calendar files can open this copy"
+  Assert ((Get-ItemProperty $fileCommand).'(default)' -like "*$exe*") "calendar files open this copy"
   Assert (Test-Path $menuLink) "the Start menu shortcut exists"
 }
 function Uninstall($folder, [switch]$Busy) {
@@ -58,6 +61,7 @@ function Uninstall($folder, [switch]$Busy) {
   Assert ((Entries).Count -eq 0) "Windows no longer lists the app"
   Assert (-not (Test-Path $folder)) "the app folder is gone"
   Assert (-not (Test-Path $command)) "the email link registration is gone"
+  Assert (-not (Test-Path $fileCommand)) "the calendar file registration is gone"
 }
 
 Run $Previous @("/S")
