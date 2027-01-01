@@ -1,6 +1,6 @@
 {
   "name": "hajjaj-mail",
-  "version": "0.5.52",
+  "version": "0.5.53",
   "description": "A desktop workspace for mail, calendar, contacts and tasks",
   "author": "Hajjaj Mail",
   "main": "desktop/main.cjs",
@@ -42,7 +42,9 @@
       "icon": "assets/app.png",
       "category": "Office",
       "mimeTypes": [
-        "x-scheme-handler/mailto"
+        "x-scheme-handler/mailto",
+        "x-scheme-handler/webcal",
+        "x-scheme-handler/webcals"
       ],
       "syncDesktopName": true
     },
@@ -50,7 +52,14 @@
       "artifactName": "Hajjaj-Mail-${version}-${arch}.${ext}"
     },
     "mac": {
-      "icon": "assets/app.png"
+      "icon": "assets/app.png",
+      "protocols": {
+        "name": "Calendar link",
+        "schemes": [
+          "webcal",
+          "webcals"
+        ]
+      }
     },
     "dmg": {
       "artifactName": "Hajjaj-Mail-${version}-macOS-${arch}.dmg"

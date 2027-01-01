@@ -29,6 +29,7 @@ import {
   File,
   Inbox,
   Keyboard,
+  Link,
   Mail,
   Paperclip,
   PencilLine,
@@ -69,6 +70,7 @@ export const primary = [
 ] as const;
 export type View = (typeof primary)[number]["id"];
 export type Theme = "light" | "dark" | "system";
+export type Look = "hajjaj" | "thunderbird";
 export const folderIcons = {
   INBOX: Inbox,
   Starred: Star,
@@ -112,6 +114,7 @@ export function Tool({
   disabled = false,
   active = false,
   shortcut,
+  text,
 }: {
   label: string;
   onClick: () => void;
@@ -119,6 +122,7 @@ export function Tool({
   disabled?: boolean;
   active?: boolean;
   shortcut?: string;
+  text?: string;
 }) {
   return (
     <button
@@ -131,6 +135,7 @@ export function Tool({
       onClick={onClick}
     >
       {children}
+      {text && <span className="tool-text">{text}</span>}
     </button>
   );
 }
@@ -829,6 +834,8 @@ export function Organizer({
   setCalendarMonth: setCurrent,
   resources,
   resourceAccounts,
+  addCalendarLink,
+  removeCalendarLink,
   calendarColors,
   hiddenResources,
   setResourceVisible,
@@ -847,6 +854,8 @@ export function Organizer({
   setCalendarMonth: (month: Date) => void;
   resources: Collection[];
   resourceAccounts: Account[];
+  addCalendarLink: () => void;
+  removeCalendarLink: (collection: Collection) => void;
   calendarColors: EntityColors;
   hiddenResources: string[];
   setResourceVisible: (collection: Collection, visible: boolean) => void;
@@ -928,10 +937,27 @@ export function Organizer({
                   colors={calendarColors}
                 />
               )}
+              {resource.linkId && (
+                <button
+                  className="tool"
+                  type="button"
+                  aria-label={`Remove ${name}`}
+                  title={`Remove ${name}`}
+                  onClick={() => removeCalendarLink(resource)}
+                >
+                  <X size={14} />
+                </button>
+              )}
             </div>
           );
         })}
       </div>
+      {kind === "calendar" && (
+        <button type="button" className="quiet calendar-link-add" onClick={addCalendarLink}>
+          <Link size={14} aria-hidden="true" />
+          Add calendar link
+        </button>
+      )}
     </aside>
   );
   const blank = (

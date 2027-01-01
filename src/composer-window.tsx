@@ -50,6 +50,7 @@ export function ComposerWindow({
     }
     const themeAttributes = [
       "data-theme",
+      "data-look",
       "data-custom-accent",
       "data-custom-background",
       "style",

@@ -10,10 +10,10 @@ Download Hajjaj Mail from [GitHub Releases](https://github.com/mohamedhagag/Hajj
 
 | Platform | Download | How to open |
 | --- | --- | --- |
-| Linux x86-64 | [v0.5.52 AppImage](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.52/Hajjaj-Mail-0.5.52-x86_64.AppImage) | Make it executable in your file manager, then open it. |
-| Windows x64 | [v0.5.52 Setup EXE](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.52/Hajjaj-Mail-0.5.52-x64-Setup.exe) | Run it, choose a folder, and finish setup. You don’t need an administrator account. |
-| macOS Apple Silicon | [v0.5.52 ARM64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.52/Hajjaj-Mail-0.5.52-macOS-arm64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
-| macOS Intel | [v0.5.52 x64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.52/Hajjaj-Mail-0.5.52-macOS-x64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
+| Linux x86-64 | [v0.5.53 AppImage](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.53/Hajjaj-Mail-0.5.53-x86_64.AppImage) | Make it executable in your file manager, then open it. |
+| Windows x64 | [v0.5.53 Setup EXE](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.53/Hajjaj-Mail-0.5.53-x64-Setup.exe) | Run it, choose a folder, and finish setup. You don’t need an administrator account. |
+| macOS Apple Silicon | [v0.5.53 ARM64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.53/Hajjaj-Mail-0.5.53-macOS-arm64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
+| macOS Intel | [v0.5.53 x64 DMG](https://github.com/mohamedhagag/HajjajMailClient/releases/download/v0.5.53/Hajjaj-Mail-0.5.53-macOS-x64.dmg) | Open the disk image and drag Hajjaj Mail to Applications. |
 
 These downloads use hosted Gmail sign-in. You don’t need to create or enter an OAuth client ID. The [build guide](docs/builds.md) covers packaging for Windows, Linux, and macOS.
 
@@ -28,11 +28,11 @@ npm start
 
 Run `npm test` to check types and run the JavaScript tests, and `cargo test --manifest-path core/Cargo.toml` to test the mail engine.
 
-Open **Settings → Accounts → Add account** to connect a mailbox. The sample workspace is available before you connect your first account. Use **Settings → Appearance** for light, dark, or system colors, and press **?** to open the keyboard shortcut guide. Close the window to leave it running in the tray. A red dot on the tray icon marks mail that arrived since you last opened the window, and a green dot means a new version is ready in the tray menu. Choose **Quit** in the tray menu to stop background mail checks and reminders.
+Open **Settings → Accounts → Add account** to connect a mailbox. The sample workspace is available before you connect your first account. Use **Settings → Appearance** to choose light, dark, or system colors, the Hajjaj Mail or Thunderbird style, and your own accent, background, and title bar colors. Press **?** to open the keyboard shortcut guide. Close the window to leave it running in the tray. A red dot on the tray icon marks mail that arrived since you last opened the window, and a green dot means a new version is ready in the tray menu. Choose **Quit** in the tray menu to stop background mail checks and reminders.
 
 Run `npm run web` to work on the sample workspace in a browser. Live accounts, the tray, and native notifications are available in the desktop app. Run `npm run package` to make an unpacked desktop build for the current OS and architecture.
 
-The Linux AppImage advertises `mailto:` support when integrated into the desktop. Set Hajjaj Mail as your default email client in your desktop settings. On Windows, build and run the [Windows installer](docs/builds.md#windows) to register Hajjaj Mail for `MAILTO`, then choose it under **Settings → Apps → Default apps**.
+The Linux AppImage advertises `mailto:` and `webcal:` support when integrated into the desktop. Set Hajjaj Mail as your default email client in your desktop settings. On Windows, build and run the [Windows installer](docs/builds.md#windows) to register Hajjaj Mail for `MAILTO` and `WEBCAL`, then choose it under **Settings → Apps → Default apps**.
 
 Each build command increments the patch version once and keeps the npm and Rust manifests and lockfiles in sync. The Vite development server started with `npm run web` leaves the version alone.
 
@@ -44,9 +44,9 @@ To set a signature, open an account under **Settings → Accounts**. Format it i
 
 Mailing list messages with unsubscribe headers show **Unsubscribe** beside the sender details. Choose a browser page, review an unsubscribe email draft, or send a one-click request when the message supports it and its DKIM signature can be verified.
 
-Hajjaj Mail uses IMAP IDLE for Inbox and checks other selectable folders in the background every minute, including while the window is hidden in the tray. Messages delivered by server-side filters appear in their folder and can trigger notifications there.
+Hajjaj Mail uses IMAP IDLE to show new Inbox mail within moments, including while the window is hidden in the tray. On servers that support IMAP NOTIFY, such as Dovecot, every folder is watched the same way. On other servers, up to three more folders per account are watched, and the remaining folders are checked every minute. Messages delivered by server-side filters appear in their folder and can trigger notifications there.
 
-In **Settings → Appearance → Mail layout**, choose **Split view**, **Wide inbox** for compact rows and a separate reader, or **Reading desk** for a command bar above the list and reader.
+In **Settings → Appearance → Mail layout**, choose **Split view**, **Wide inbox** for compact rows and a separate reader, or **Reading desk** for a command bar above the list and reader. The **Thunderbird** style follows the look of the Thunderbird 162 desktop app, with workspaces down the side and compact message cards. It works with every layout and with light and dark colors.
 
 ![Hajjaj Mail setup options for Gmail, Yahoo Mail, Zoho Mail, and other mail servers](docs/screenshots/accounts.png)
 
@@ -72,6 +72,8 @@ The public Linux and Windows builds use the hosted Gmail sign-in service and sto
 Google asks for Gmail, Calendar, Contacts, and Tasks access in the same sign-in flow. Hajjaj Mail discovers and syncs the services you approve. If you connected Gmail before this update, connect the same address again in Settings to grant the new permissions. Google Contacts syncs read-only, including names, email addresses, and postal addresses. Google Tasks and writable Google calendars can be edited from the app.
 
 Calendar, Contacts, and Tasks each have a resource sidebar. Uncheck a calendar, address book, or task list to hide it on this device. Check it again to resume showing and syncing it. A CalDAV collection that serves both events and tasks can be hidden independently in each view.
+
+Open a `webcal://` or `.ics` link in an email, or choose **Add calendar link** in the Calendar sidebar, to preview a shared calendar. **Subscribe** adds it as a read-only calendar that updates every hour and stays available offline. Simple events can also be copied to **On this device**, where you can edit them. Hajjaj Mail contacts the address only after you choose **Open**.
 
 Accounts and calendars are assigned colors automatically. Change an account’s color in **Settings → Accounts**, or pick a calendar color in the Calendar sidebar.
 

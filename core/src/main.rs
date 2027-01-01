@@ -368,12 +368,13 @@ async fn flush_flags(
     Ok(())
 }
 
-fn watch_inbox() -> Result<()> {
+fn watch() -> Result<()> {
     let mut line = String::new();
     io::stdin().read_line(&mut line)?;
     let input: Value = serde_json::from_str(&line)?;
     let account = &input["account"];
     let password = required(&input, "password")?;
+    let folder = input["folder"].as_str().unwrap_or("INBOX");
     // Closing the parent's pipe shuts down the watcher even during a blocked IDLE read.
     std::thread::spawn(|| {
         let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
@@ -385,7 +386,7 @@ fn watch_inbox() -> Result<()> {
         output.flush()?;
         Ok(())
     };
-    let result = mail::block_on(mail::watch_inbox(account, password, &mut emit));
+    let result = mail::block_on(mail::watch(account, password, folder, &mut emit));
     if let Some(code) = result.as_ref().err().and_then(error_code) {
         emit(code)?;
     }
@@ -393,8 +394,8 @@ fn watch_inbox() -> Result<()> {
 }
 
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some("--watch-inbox") {
-        if watch_inbox().is_err() {
+    if std::env::args().nth(1).as_deref() == Some("--watch") {
+        if watch().is_err() {
             std::process::exit(1);
         }
         return;

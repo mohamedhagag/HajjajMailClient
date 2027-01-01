@@ -5,7 +5,12 @@ contextBridge.exposeInMainWorld("desktop", {
   checkForUpdates: () => ipcRenderer.invoke("update-check"),
   installUpdate: () => ipcRenderer.invoke("update-install"),
   openMailLink: (url) => ipcRenderer.invoke("open-mail-link", url),
-  takeMailtoLinks: () => ipcRenderer.invoke("take-mailto-links"),
+  takeLinks: () => ipcRenderer.invoke("take-links"),
+  watchFolders: (id, folders) => ipcRenderer.invoke("watch-folders", id, folders),
+  openCalendarLink: (address) => ipcRenderer.invoke("calendar-link-open", address),
+  refreshCalendarLink: (id, address) => ipcRenderer.invoke("calendar-link-refresh", id, address),
+  savedCalendarLink: (id) => ipcRenderer.invoke("calendar-link-saved", id),
+  removeCalendarLink: (id) => ipcRenderer.invoke("calendar-link-remove", id),
   copyMessageText: (text) => ipcRenderer.invoke("copy-message-text", text),
   googleOrganizer: (service, operation, account, data) =>
     ipcRenderer.invoke("google-organizer", service, operation, account, data),

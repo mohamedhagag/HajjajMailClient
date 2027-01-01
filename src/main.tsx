@@ -103,6 +103,7 @@ import {
   mod,
   Organizer,
   primary,
+  Look,
   Theme,
   Tool,
   View,
@@ -119,6 +120,7 @@ import {
   type ResponseStatus,
 } from "./invitations";
 import { SettingsDialog, type MailLayout } from "./settings";
+import { schemeFor } from "./surface-color";
 import { ComposerWindow } from "./composer-window";
 import {
   composedHtml,
@@ -129,6 +131,8 @@ import {
 import { draftSignature, embedSignatureImages } from "./signature";
 import { Outbox } from "./outbox";
 import { UnsubscribeDialog } from "./unsubscribe-dialog";
+import { isCalendarLink } from "./calendar-feed";
+import { CalendarLinkDialog, useCalendarLinks } from "./calendar-links";
 import { draftFromMailto, MailBody, type MessageContentMenu } from "./mail-body";
 import { MessageListDivider } from "./message-list-divider";
 import {
@@ -164,6 +168,7 @@ import { ConfirmDialog, MoveDialog, type Confirmation } from "./mail-dialogs";
 import { quotedHtml } from "./quote";
 import { replyRecipients } from "./reply";
 import "./style.css";
+import "./thunderbird.css";
 
 const canonical = [
   "INBOX",
@@ -242,6 +247,14 @@ function App() {
     document.getElementById("app-startup")?.remove();
   }, []);
   const [theme, setTheme] = useState<Theme>(() => stored("theme", "system"));
+  const [look, setLook] = useState<Look>(() =>
+    stored<string>("look", "") === "thunderbird" ? "thunderbird" : "hajjaj",
+  );
+  const thunderbird = look === "thunderbird";
+  useLayoutEffect(() => {
+    document.documentElement.dataset.look = look;
+    persist("look", look);
+  }, [look]);
   const [titleBar, setTitleBar] = useState<TitleBarStatus | null>(null);
   useEffect(() => {
     void desktop?.titleBarStatus?.().then(setTitleBar).catch(() => {});
@@ -320,6 +333,10 @@ function App() {
     const saved = stored("backgroundColor", "");
     return /^#[0-9a-f]{6}$/i.test(saved) ? saved : "";
   });
+  const [titleBarColor, setTitleBarColor] = useState(() => {
+    const saved = stored("titleBarColor", "");
+    return /^#[0-9a-f]{6}$/i.test(saved) ? saved : "";
+  });
   const [systemDark, setSystemDark] = useState(
     () => window.matchMedia("(prefers-color-scheme: dark)").matches,
   );
@@ -380,7 +397,7 @@ function App() {
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [moving, setMoving] = useState<Message[] | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [pendingMailtoLinks, setPendingMailtoLinks] = useState<string[]>([]);
+  const [pendingLinks, setPendingLinks] = useState<string[]>([]);
   const [sendError, setSendError] = useState("");
   const [outbox, setOutbox] = useState<OutboxEntry[]>([]);
   useEffect(() => {
@@ -431,10 +448,14 @@ function App() {
     }),
   );
   const google = useGoogleOrganizer(accounts, calendarMonth, hiddenResources);
-  const allCollections = [...collections, ...google.collections].filter(
-    (collection) =>
+  const calendarLinks = useCalendarLinks();
+  const [openedCalendarLink, setOpenedCalendarLink] = useState<string | null>(null);
+  const allCollections = [
+    ...[...collections, ...google.collections].filter((collection) =>
       accounts.some((account) => account.id === collection.accountId),
-  );
+    ),
+    ...calendarLinks.collections,
+  ];
   const accountColors = useEntityColors(
     "accountColors",
     accounts.map((account) => account.id),
@@ -460,7 +481,7 @@ function App() {
     };
     setHiddenResources(next);
     persist("hiddenResources", next);
-    if (visible && !collection.googleId) {
+    if (visible && !collection.googleId && !collection.linkId) {
       void syncDav(
         next,
         accounts.filter((account) => account.id === collection.accountId),
@@ -480,7 +501,7 @@ function App() {
   const listScroll = useRef(0);
   const readerBack = useRef<HTMLButtonElement>(null);
   const mailSyncLock = useRef(false);
-  const pendingInboxSyncs = useRef(new Map<string, Account>());
+  const pushedFolders = useRef(new Map<string, boolean>());
   const folderCheckpoints = useRef(new Map<string, { state: string; refreshedAt: number }>());
   const newestFolderMail = useRef(new Map<string, { generation?: string; uid: number }>());
   const recentNotifications = useRef(new Set<string>());
@@ -511,11 +532,15 @@ function App() {
           ) &&
           !hiddenResources[item.kind].includes(collectionKey(item.collection)),
       ),
+      ...calendarLinks.items.filter(
+        (item) => !hiddenResources.calendar.includes(collectionKey(item.collection!)),
+      ),
     ],
     [
       localItems,
       remoteItems,
       google.items,
+      calendarLinks.items,
       accounts,
       demoEnabled,
       hiddenResources,
@@ -816,6 +841,17 @@ function App() {
     else root.style.removeProperty("--custom-background");
     persist("backgroundColor", backgroundColor);
   }, [backgroundColor]);
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    if (titleBarColor) {
+      root.dataset.customTitleBar = schemeFor(titleBarColor);
+      root.style.setProperty("--custom-title-bar", titleBarColor);
+    } else {
+      delete root.dataset.customTitleBar;
+      root.style.removeProperty("--custom-title-bar");
+    }
+    persist("titleBarColor", titleBarColor);
+  }, [titleBarColor]);
   useEffect(() => {
     persist("notifications", notifications);
   }, [notifications]);
@@ -1005,9 +1041,6 @@ function App() {
     const openFolder = actualFolder(account, folder);
     for (const entry of remote) {
       if (!selectableFolder(entry) || entry.name.toUpperCase() === "INBOX") continue;
-      if (pendingInboxSyncs.current.delete(account.id)) {
-        await refreshFolder(account, "INBOX", true).catch((reason) => failures.push(reason));
-      }
       const tag = key(account.id, entry.name);
       const state = entry.syncState?.join(":");
       const checkpoint = folderCheckpoints.current.get(tag);
@@ -1023,37 +1056,80 @@ function App() {
     if (failures.length) throw failures[0];
   }
 
-  async function sync(manual = false, changedInbox?: Account, openFolderOnly = false) {
+  /** Fetches announced mail right away, without waiting for a sync of other folders or accounts. */
+  async function fetchPushedMail(account: Account, name: string) {
+    const entry = folders[account.id]?.find((item) => item.name === name);
+    const inbox = name === "INBOX";
+    // Drafts, trash and similar folders can wait for the regular sync unless they are open.
+    if (!inbox && !(entry && receivesMail(entry)) && name !== actualFolder(account, folder)) return;
+    const waiting = pushedFolders.current;
+    const tag = key(account.id, name);
+    const running = waiting.has(tag);
+    waiting.set(tag, true);
+    if (running) return;
+    try {
+      while (waiting.get(tag)) {
+        // A refresh that is already running may have looked before this mail arrived.
+        await folderRefreshes.current.get(tag)?.catch(() => {});
+        waiting.set(tag, false);
+        await refreshFolder(account, name, inbox || (!!entry && receivesMail(entry)),
+          { label: entry && folderLabel(entry) });
+      }
+    } catch (reason) {
+      setStatus(describeError(reason));
+    } finally {
+      waiting.delete(tag);
+    }
+  }
+  // Names the folders that most deserve a connection of their own: the open one,
+  // then those with the newest mail.
+  const watchedFolders = useMemo(() => JSON.stringify(
+    accounts.map((account) => {
+      const open = actualFolder(account, folder);
+      const newest = (name: string) =>
+        name === open
+          ? Infinity
+          : Math.max(0, ...(mail[key(account.id, name)] ?? []).map((item) => Date.parse(item.date) || 0));
+      return [
+        account.id,
+        (folders[account.id] ?? [])
+          .filter((entry) =>
+            entry.name.toUpperCase() !== "INBOX" && selectableFolder(entry) && receivesMail(entry))
+          .map((entry) => ({ name: entry.name, date: newest(entry.name) }))
+          .sort((a, b) => b.date - a.date)
+          .slice(0, 3)
+          .map((entry) => entry.name),
+      ] as const;
+    }),
+  ), [accounts, folders, folder, mail]);
+  useEffect(() => {
+    // Wait a little, so that browsing through folders does not reconnect each time.
+    const timer = setTimeout(() => {
+      for (const [id, names] of JSON.parse(watchedFolders) as [string, string[]][])
+        void desktop?.watchFolders(id, names).catch(() => {});
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [watchedFolders]);
+
+  async function sync(manual = false, openFolderOnly = false) {
     if (!desktop || !accounts.length) {
       if (manual) feedback("Connect an account to sync mail");
       return;
     }
-    if (changedInbox) pendingInboxSyncs.current.set(changedInbox.id, changedInbox);
     if (mailSyncLock.current) return;
     mailSyncLock.current = true;
     setSyncing(true);
     try {
-      if (!changedInbox) {
-        const tasks = openFolderOnly
-          ? activeAccounts.map((account) => refreshFolder(account, actualFolder(account, folder), false, { manual }))
-          : accounts.map((account) => syncAccountFolders(account, manual));
-        const results = await Promise.allSettled(tasks);
-        const failure = results.find((result) => result.status === "rejected");
-        setStatus(failure ? describeError(failure.reason) : "");
-        if (manual)
-          feedback(
-            failure ? describeError(failure.reason) : "Mail is up to date",
-          );
-      }
-      while (pendingInboxSyncs.current.size) {
-        const changed = [...pendingInboxSyncs.current.values()];
-        pendingInboxSyncs.current.clear();
-        const results = await Promise.allSettled(
-          changed.map((account) => refreshFolder(account, "INBOX", true)),
+      const tasks = openFolderOnly
+        ? activeAccounts.map((account) => refreshFolder(account, actualFolder(account, folder), false, { manual }))
+        : accounts.map((account) => syncAccountFolders(account, manual));
+      const results = await Promise.allSettled(tasks);
+      const failure = results.find((result) => result.status === "rejected");
+      setStatus(failure ? describeError(failure.reason) : "");
+      if (manual)
+        feedback(
+          failure ? describeError(failure.reason) : "Mail is up to date",
         );
-        const failure = results.find((result) => result.status === "rejected");
-        if (failure) setStatus(describeError(failure.reason));
-      }
     } finally {
       mailSyncLock.current = false;
       setSyncing(false);
@@ -1089,7 +1165,7 @@ function App() {
         Math.min(500, (downloadLimits.current.get(tag) || 100) + 100),
       );
     }
-    await sync(true, undefined, true);
+    await sync(true, true);
   }
 
   async function syncOrganizer() {
@@ -1097,6 +1173,14 @@ function App() {
     const hasGoogle = accounts.some(
       (account) => service && account.googleServices?.[service],
     );
+    if (service === "calendar" && calendarLinks.collections.length) {
+      await Promise.all([
+        calendarLinks.refresh(),
+        ...(hasGoogle ? [google.sync(service)] : []),
+        ...(accounts.some(hasDav) ? [syncDav()] : []),
+      ]);
+      return;
+    }
     if (hasGoogle) {
       await Promise.all([
         google.sync(service),
@@ -2334,10 +2418,10 @@ function App() {
       openMessage(item);
     },
   );
-  async function receiveMailtoLinks() {
+  async function receiveLinks() {
     try {
-      const links = await desktop?.takeMailtoLinks();
-      if (links?.length) setPendingMailtoLinks((pending) => [...pending, ...links]);
+      const links = await desktop?.takeLinks();
+      if (links?.length) setPendingLinks((pending) => [...pending, ...links]);
     } catch (reason) {
       feedback(describeError(reason));
     }
@@ -2345,29 +2429,30 @@ function App() {
   const handleDesktopAction = useEffectEvent((action: DesktopAction) => {
     if (action === "compose") openComposer();
     else if (action === "sync") void sync(true);
-    else if (action === "mailto-pending") void receiveMailtoLinks();
-    else if (action.type === "inbox-changed") {
+    else if (action === "links-pending") void receiveLinks();
+    else if (action.type === "mail-changed") {
       const account = accounts.find((item) => item.id === action.accountId);
-      if (account) void sync(false, account);
+      if (account) void fetchPushedMail(account, action.folder);
     } else if (action.type === "open-message") void openNotifiedMessage(action.target);
   });
   useEffect(() => {
     const unsubscribe = desktop?.onAction((action) => handleDesktopAction(action));
-    handleDesktopAction("mailto-pending");
+    handleDesktopAction("links-pending");
     return unsubscribe;
   }, []);
-  const composeMailto = useEffectEvent((url: string) => {
+  const openLink = useEffectEvent((url: string) => {
     try {
-      openComposer(draftFromMailto(url), true);
+      if (isCalendarLink(url)) setOpenedCalendarLink(url);
+      else openComposer(draftFromMailto(url), true);
     } catch (reason) {
       feedback(describeError(reason));
     }
   });
   useEffect(() => {
-    if (busy || !pendingMailtoLinks.length) return;
-    composeMailto(pendingMailtoLinks[0]);
-    setPendingMailtoLinks((pending) => pending.slice(1));
-  }, [busy, pendingMailtoLinks]);
+    if (busy || !pendingLinks.length) return;
+    openLink(pendingLinks[0]);
+    setPendingLinks((pending) => pending.slice(1));
+  }, [busy, pendingLinks]);
   useEffect(() => {
     const focus = (event: KeyboardEvent) => {
       const modifier = event.metaKey || event.ctrlKey;
@@ -2518,6 +2603,7 @@ function App() {
     <div className="reader-actions">
       <Tool
         label="Reply (R)"
+        text="Reply"
         shortcut="R"
         onClick={() => reply(message, "reply")}
       >
@@ -2525,6 +2611,7 @@ function App() {
       </Tool>
       <Tool
         label="Reply all (A)"
+        text="Reply all"
         shortcut="A"
         onClick={() => reply(message, "all")}
       >
@@ -2532,6 +2619,7 @@ function App() {
       </Tool>
       <Tool
         label="Forward (F)"
+        text="Forward"
         shortcut="F"
         onClick={() => reply(message, "forward")}
       >
@@ -2541,18 +2629,21 @@ function App() {
 
       <Tool
         label="Archive (E)"
+        text="Archive"
         onClick={() => void move([message], "Archive")}
       >
         <Archive size={17} />
       </Tool>
       <Tool
         label={isSpam(message) ? "Not spam (!)" : "Mark as spam (!)"}
+        text={isSpam(message) ? "Not spam" : "Spam"}
         onClick={() => toggleSpam([message])}
       >
         {isSpam(message) ? <ShieldCheck size={17} /> : <OctagonAlert size={17} />}
       </Tool>
       <Tool
         label={disposal(message) ? "Delete permanently (Delete)" : "Move to trash (Delete)"}
+        text="Delete"
         onClick={() => trash([message])}
       >
         <Trash2 size={17} />
@@ -2605,11 +2696,81 @@ function App() {
     </div>
   );
 
+  const workspaces = (
+    <>
+      <nav
+        className={thunderbird ? "spaces" : `workspaces${workspaceIconsOnly ? " icons-only" : ""}`}
+        aria-label="Workspaces"
+      >
+        {primary.map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            className={view === id ? "active" : ""}
+            aria-current={view === id ? "page" : undefined}
+            onClick={() => switchView(id)}
+            title={label}
+            aria-label={label}
+          >
+            <Icon size={22} />
+            <span>{label}</span>
+          </button>
+        ))}
+      </nav>
+      <Tool label="Settings" onClick={() => setDialog("settings")}>
+        <Settings size={18} />
+      </Tool>
+    </>
+  );
+  const accountPicker = (
+    <button
+      type="button"
+      className="account-pick account-selector"
+      aria-label={`Switch account, ${selectedAccountLabel}`}
+      aria-haspopup="menu"
+      aria-expanded={contextMenu?.label === "Accounts"}
+      title={`Switch account · ${selectedAccountLabel}`}
+      style={
+        selectedAccount
+          ? entityStyle(accountColors.color(selectedAccount.id))
+          : undefined
+      }
+      onClick={(event) => toggleAccountDropdown(event.currentTarget)}
+      onKeyDown={(event) => {
+        if (event.key !== "ArrowDown") return;
+        event.preventDefault();
+        if (contextMenu?.label !== "Accounts")
+          toggleAccountDropdown(event.currentTarget);
+      }}
+    >
+      {selectedAccount ? (
+        <Avatar name={selectedAccount.name} size={24} />
+      ) : (
+        <Layers size={17} />
+      )}
+      <span className="account-selector-label">
+        {selectedAccountLabel}
+      </span>
+      {!sidebarCollapsed && <ChevronDown size={14} />}
+    </button>
+  );
+  const composeButton = !deskToolbar && (
+    <button className="compose-button" title="Compose" aria-label="Compose" onClick={() => openComposer()}>
+      <PencilLine size={18} />
+      <span>{thunderbird ? "New message" : "Compose"}</span>
+    </button>
+  );
+  const syncButton = (
+    <Tool label="Sync mail" onClick={() => void sync(true)}>
+      <RefreshCw size={17} className={syncing ? "spin" : ""} />
+    </Tool>
+  );
+
   return (
     <div
       className={`shell ${narrowReader && (!wideInbox || message) ? "reading" : ""}`}
       data-mail-layout={showingInbox ? mailLayout : undefined}
     >
+      {thunderbird && <div className="spaces-bar">{workspaces}</div>}
       <header className="topbar" data-title-bar={titleBar?.mode}>
         <button
           className="brand"
@@ -2675,27 +2836,7 @@ function App() {
               </span>
             </button>
           )}
-          <nav
-            className={`workspaces${workspaceIconsOnly ? " icons-only" : ""}`}
-            aria-label="Workspaces"
-          >
-            {primary.map(({ id, label, icon: Icon }) => (
-              <button
-                key={id}
-                className={view === id ? "active" : ""}
-                aria-current={view === id ? "page" : undefined}
-                onClick={() => switchView(id)}
-                title={label}
-                aria-label={label}
-              >
-                <Icon size={22} />
-                <span>{label}</span>
-              </button>
-            ))}
-          </nav>
-          <Tool label="Settings" onClick={() => setDialog("settings")}>
-            <Settings size={18} />
-          </Tool>
+          {!thunderbird && workspaces}
           {titleBar?.mode === "custom" && (
             <div className="window-controls" role="group" aria-label="Window controls">
               <button
@@ -2736,36 +2877,9 @@ function App() {
       <div className={`workspace${sidebarCollapsed ? " sidebar-folded" : ""}${deskToolbar ? " desk-command-layout" : ""}`}>
         <aside id="mail-sidebar" className="sidebar" aria-label="Mail folders">
           <div className="sidebar-controls">
-            <button
-              type="button"
-              className="account-pick account-selector"
-              aria-label={`Switch account, ${selectedAccountLabel}`}
-              aria-haspopup="menu"
-              aria-expanded={contextMenu?.label === "Accounts"}
-              title={`Switch account · ${selectedAccountLabel}`}
-              style={
-                selectedAccount
-                  ? entityStyle(accountColors.color(selectedAccount.id))
-                  : undefined
-              }
-              onClick={(event) => toggleAccountDropdown(event.currentTarget)}
-              onKeyDown={(event) => {
-                if (event.key !== "ArrowDown") return;
-                event.preventDefault();
-                if (contextMenu?.label !== "Accounts")
-                  toggleAccountDropdown(event.currentTarget);
-              }}
-            >
-              {selectedAccount ? (
-                <Avatar name={selectedAccount.name} size={24} />
-              ) : (
-                <Layers size={17} />
-              )}
-              <span className="account-selector-label">
-                {selectedAccountLabel}
-              </span>
-              {!sidebarCollapsed && <ChevronDown size={14} />}
-            </button>
+            {!thunderbird && accountPicker}
+            {thunderbird && !deskToolbar && syncButton}
+            {thunderbird && composeButton}
             <button
               type="button"
               className="tool sidebar-toggle"
@@ -2782,12 +2896,7 @@ function App() {
               )}
             </button>
           </div>
-          {!deskToolbar && (
-            <button className="compose-button" title="Compose" aria-label="Compose" onClick={() => openComposer()}>
-              <PencilLine size={18} />
-              <span>Compose</span>
-            </button>
-          )}
+          {thunderbird ? accountPicker : composeButton}
           <div className="nav-caption">
             <span>Mailbox</span>
           </div>
@@ -2812,6 +2921,7 @@ function App() {
                     </div>
                   )}
                   <button
+                    data-folder={name}
                     className={[
                       open && "selected",
                       fresh > 0 && "has-new",
@@ -2898,7 +3008,7 @@ function App() {
             }
             add={addItem}
             sync={() => void syncOrganizer()}
-            syncing={davSyncing || google.syncing}
+            syncing={davSyncing || google.syncing || (view === "calendar" && calendarLinks.syncing)}
             query={deferredQuery}
             calendarMonth={calendarMonth}
             setCalendarMonth={setCalendarMonth}
@@ -2906,6 +3016,18 @@ function App() {
               collectionSupports(collection, view),
             )}
             resourceAccounts={accounts}
+            addCalendarLink={() => setOpenedCalendarLink("")}
+            removeCalendarLink={(collection) =>
+              setConfirmation({
+                title: "Remove calendar",
+                detail: `“${collection.name}” and its events will no longer be shown. The original calendar is not changed.`,
+                action: "Remove",
+                run: async () => {
+                  await calendarLinks.remove(collection.linkId!);
+                  setResourceVisible(collection, "calendar", true);
+                },
+              })
+            }
             calendarColors={calendarColors}
             hiddenResources={hiddenResources[view]}
             setResourceVisible={(collection, visible) =>
@@ -2913,6 +3035,7 @@ function App() {
             }
             syncIssue={
               google.issue(view) ||
+              (view === "calendar" && calendarLinks.issue) ||
               (accounts.some((account) => account.provider === "gmail") &&
               !accounts.some((account) => account.googleServices?.[view])
                 ? "Reconnect Gmail in Settings to grant access to this Google service."
@@ -2938,11 +3061,7 @@ function App() {
               <div className="list-head">
                 <div className="list-title">
                   <h1>{folderTitle(folder)}</h1>
-                  {!deskToolbar && (
-                    <Tool label="Sync mail" onClick={() => void sync(true)}>
-                      <RefreshCw size={17} className={syncing ? "spin" : ""} />
-                    </Tool>
-                  )}
+                  {!deskToolbar && !thunderbird && syncButton}
                 </div>
                 <div className="list-meta">
                   {visible.length}{" "}
@@ -3268,7 +3387,7 @@ function App() {
                       )}
                       <span>{folderTitle(folder)}</span>
                     </div>
-                    {!deskToolbar && readerActions}
+                    {!deskToolbar && !thunderbird && readerActions}
                   </div>
                   <div className="reader-scroll" key={message.id}>
                     <article
@@ -3286,6 +3405,7 @@ function App() {
                         }
                       }}
                     >
+                      <header className="letter-head">
                       <h2>{message.subject}</h2>
                       <div className="sender">
                         <Avatar name={message.from} size={47} />
@@ -3326,6 +3446,8 @@ function App() {
                         </div>
                         <time>{messageTime(message.date)}</time>
                       </div>
+                      {thunderbird && !deskToolbar && readerActions}
+                      </header>
                       {isSample && (
                         <div
                           className="collection-art"
@@ -3432,6 +3554,7 @@ function App() {
                             ...(message.accountId && { accountId: message.accountId }),
                           });
                         }}
+                        onCalendarLink={setOpenedCalendarLink}
                         onMessageMenu={(menu) => openContentMenu(message, menu)}
                         loadRemoteImages={loadRemoteImages}
                         trustedSenders={trustedImageSenders}
@@ -3547,7 +3670,10 @@ function App() {
           close={() => setDialog(null)}
           startWithAddAccount={dialog === "add-account"}
           theme={theme}
-          setTheme={setTheme}
+          setTheme={(next) => {
+            document.documentElement.dataset.theme = next;
+            setTheme(next);
+          }}
           titleBar={titleBar}
           setTitleBar={setTitleBar}
           uiFontSize={uiFontSize}
@@ -3565,6 +3691,14 @@ function App() {
           setAccentColor={setAccentColor}
           backgroundColor={backgroundColor}
           setBackgroundColor={setBackgroundColor}
+          titleBarColor={titleBarColor}
+          setTitleBarColor={setTitleBarColor}
+          look={look}
+          setLook={(next) => {
+            // Settings reads the new default colors while it renders.
+            document.documentElement.dataset.look = next;
+            setLook(next);
+          }}
           notifications={notifications}
           setNotifications={setNotifications}
           loadRemoteImages={loadRemoteImages}
@@ -3661,6 +3795,34 @@ function App() {
               ),
           )}
           accounts={accounts}
+        />
+      )}
+      {openedCalendarLink !== null && (
+        <CalendarLinkDialog
+          key={openedCalendarLink}
+          address={openedCalendarLink}
+          close={() => setOpenedCalendarLink(null)}
+          has={calendarLinks.has}
+          subscribe={async (name, url) => {
+            await calendarLinks.subscribe(name, url);
+            setView("calendar");
+            feedback(`Subscribed to ${name}`);
+          }}
+          copy={(copies) => {
+            const added = copies.filter(
+              (copy) => !localItems.some((item) => item.id === copy.id),
+            );
+            setLocalItems((current) => [...current, ...added]);
+            setCalendarMonth(new Date(`${copies[0].date.slice(0, 10)}T12:00`));
+            setView("calendar");
+            feedback(
+              !added.length
+                ? "Already in your calendar"
+                : added.length === 1
+                  ? "Event added on this device"
+                  : `${added.length} events added on this device`,
+            );
+          }}
         />
       )}
       {toast && (

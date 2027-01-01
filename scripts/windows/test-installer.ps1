@@ -33,6 +33,7 @@ function Check-Installed($folder) {
   Assert ($entries.Count -eq 1) "Windows lists one installation"
   Assert ($entries[0].DisplayVersion -eq $version) "Windows lists version $version"
   Assert ((Get-ItemProperty $command).'(default)' -like "*$exe*") "email links open this copy"
+  Assert ((Get-ItemProperty "HKCU:\Software\Hajjaj Mail\Capabilities\URLAssociations").webcal -eq "HajjajMail.Url.Mailto") "calendar links can open this copy"
   Assert (Test-Path $menuLink) "the Start menu shortcut exists"
 }
 function Uninstall($folder, [switch]$Busy) {

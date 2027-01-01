@@ -593,7 +593,7 @@ dependencies = [
 
 [[package]]
 name = "hajjaj-core"
-version = "0.5.52"
+version = "0.5.53"
 dependencies = [
  "anyhow",
  "async-imap",
@@ -610,6 +610,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "socket2",
  "tokio",
  "tokio-io-timeout",
  "tokio-native-tls",

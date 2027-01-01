@@ -38,7 +38,7 @@ export function ConfirmDialog({ request, close }: {
           Cancel
         </button>
         <button type="button" className="quiet danger" disabled={busy} onClick={() => void confirm()}>
-          {busy ? "Deleting…" : request.action}
+          {busy ? "Please wait…" : request.action}
         </button>
       </div>
     </Modal>

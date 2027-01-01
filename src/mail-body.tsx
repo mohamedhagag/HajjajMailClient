@@ -1,5 +1,6 @@
 import DOMPurify from "dompurify";
 import { Image } from "lucide-react";
+import { isCalendarLink } from "./calendar-feed";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Draft, Mail } from "./data";
 import darkReaderScript from "./mail-dark-reader.ts?worker&url";
@@ -60,6 +61,9 @@ function prepareMail(html: string, inlineImages?: Mail["inlineImages"]) {
   const body = DOMPurify.sanitize(template.content, {
     USE_PROFILES: { html: true },
     ALLOW_DATA_ATTR: false,
+    // The library's own list of safe addresses, plus calendar links.
+    ALLOWED_URI_REGEXP:
+      /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|webcals?):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
     FORBID_ATTR: ["autofocus", "contenteditable", "nonce"],
     FORBID_TAGS: [
       "base",
@@ -91,7 +95,7 @@ function prepareMail(html: string, inlineImages?: Mail["inlineImages"]) {
     const original = link.getAttribute("href")!.trim();
     link.removeAttribute("href");
     link.removeAttribute("target");
-    if (/^(?:https?:\/\/|mailto:|tel:|sms:)/i.test(original)) {
+    if (/^(?:https?:\/\/|webcals?:\/\/|mailto:|tel:|sms:)/i.test(original)) {
       link.setAttribute("data-mail-url", original);
       link.setAttribute("href", "#");
     }
@@ -187,6 +191,7 @@ export function MailBody({
   trustedSenders,
   trustSender,
   onCompose,
+  onCalendarLink,
   onError,
   onMessageMenu,
 }: {
@@ -196,6 +201,7 @@ export function MailBody({
   trustedSenders: string[];
   trustSender: (address: string) => void;
   onCompose: (fields: ReturnType<typeof draftFromMailto>) => void;
+  onCalendarLink: (address: string) => void;
   onError: (reason: unknown) => void;
   onMessageMenu: (menu: MessageContentMenu) => void;
 }) {
@@ -217,9 +223,9 @@ export function MailBody({
     [dark, mail, showImages],
   );
   const frameRef = useRef<HTMLIFrameElement>(null);
-  const handlers = useRef({ onMessageMenu, onError, onCompose });
+  const handlers = useRef({ onMessageMenu, onError, onCompose, onCalendarLink });
   useLayoutEffect(() => {
-    handlers.current = { onMessageMenu, onError, onCompose };
+    handlers.current = { onMessageMenu, onError, onCompose, onCalendarLink };
   }, [onMessageMenu, onError, onCompose]);
   const source = mail
     ? isolatedDocument(mail.content, mail.styles, showImages, darkNonce)
@@ -284,6 +290,8 @@ export function MailBody({
           } catch (reason) {
             handlers.current.onError(reason);
           }
+        } else if (window.desktop && isCalendarLink(url)) {
+          handlers.current.onCalendarLink(url);
         } else if (window.desktop) {
           void window.desktop.openMailLink(url).catch(handlers.current.onError);
         } else {

@@ -176,8 +176,22 @@ export function calendarOccurrences(
   end: string,
 ): Item[] {
   const result: Item[] = [];
+  // Two days cover any difference between the stored and the local time zone.
+  const near = (day: string, offset: number) => {
+    const date = new Date(`${day}T12:00`);
+    date.setDate(date.getDate() + offset);
+    return dayKey(date);
+  };
+  const [earliest, latest] = [near(start, -2), near(end, 2)];
   for (const item of items) {
     if (item.kind !== "calendar" || !item.date) continue;
+    // Parsing is slow for large calendars, so skip single events far outside the range.
+    if (
+      !item.repeat &&
+      (item.date.slice(0, 10) < earliest || item.date.slice(0, 10) > latest) &&
+      !/^(?:RECURRENCE-ID|RDATE)[;:]/im.test(item.resource?.data ?? item.meeting?.original ?? "")
+    )
+      continue;
     if (item.resource || item.meeting?.original || item.repeat) {
       try {
         const calendar = new ICAL.Component(

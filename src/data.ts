@@ -97,8 +97,8 @@ export type TitleBarAction = "close" | "minimize" | "toggle-maximize";
 export type DesktopAction =
   | "compose"
   | "sync"
-  | "mailto-pending"
-  | { type: "inbox-changed"; accountId: string }
+  | "links-pending"
+  | { type: "mail-changed"; accountId: string; folder: string }
   | { type: "update"; status: UpdateStatus }
   | { type: "open-message"; target: MailNotificationTarget };
 export type Collection = {
@@ -109,6 +109,8 @@ export type Collection = {
   readOnly?: boolean;
   components: string[] | null;
   accountId: string;
+  /** Set for a calendar that follows a link instead of an account. */
+  linkId?: string;
 };
 export type HiddenResources = Record<GoogleService, string[]>;
 export function collectionSupports(
@@ -181,7 +183,12 @@ export type Desktop = {
   titleBarAction(action: TitleBarAction): Promise<void>;
   onWindowMaximized(callback: (maximized: boolean) => void): () => void;
   openMailLink(url: string): Promise<void>;
-  takeMailtoLinks(): Promise<string[]>;
+  takeLinks(): Promise<string[]>;
+  watchFolders(accountId: string, folders: string[]): Promise<void>;
+  openCalendarLink(address: string): Promise<string>;
+  refreshCalendarLink(id: string, address: string): Promise<string>;
+  savedCalendarLink(id: string): Promise<string>;
+  removeCalendarLink(id: string): Promise<void>;
   copyMessageText(text: string): Promise<void>;
   accounts(): Promise<Account[]>;
   googleOrganizer<T>(

@@ -1,0 +1,587 @@
+/* The Thunderbird style: the layout, colors, spacing and density of the
+   Thunderbird 162 desktop app, drawn with Hajjaj Mail's own icons. */
+:root[data-look="thunderbird"] {
+  font-family: system-ui, sans-serif;
+  font-weight: 400;
+  --heading: system-ui, sans-serif;
+  --theme-shell: light-dark(#fafafa, #27272a);
+  --theme-panel: light-dark(#fcfcfd, #18181b);
+  --theme-reader: light-dark(#fafafa, #27272a);
+  --raised: light-dark(#ffffff, #2b2b2f);
+  --hover: color-mix(in srgb, var(--text) 9%, transparent);
+  --line: light-dark(#d9d9de, #4c4d58);
+  --line-strong: light-dark(#a1a1aa, #71717a);
+  --text: light-dark(#18181b, #f4f4f5);
+  --muted: light-dark(#52525b, #d4d4d8);
+  --soft: light-dark(#62626b, #b4b4bd);
+  --mint: light-dark(#16a34a, #4ade80);
+  --yellow: light-dark(#ea580c, #fb923c);
+  --danger: light-dark(#b91c1c, #f87171);
+  --unread: light-dark(#4ade80, #4ade80);
+  --unread-line: light-dark(#16a34a, #22c55e);
+  --new: light-dark(#1373d9, #4cb1f9);
+}
+:root[data-look="thunderbird"]:not([data-custom-accent]) {
+  --accent: light-dark(#1373d9, #4cb1f9);
+  --accent-strong: #1373d9;
+  --accent-text: light-dark(#105bbc, #88ccfc);
+  --tint: color-mix(in srgb, var(--accent) 15%, var(--panel));
+  --selected: color-mix(in srgb, var(--accent) 10%, var(--panel));
+  --accent-line: color-mix(in srgb, var(--accent) 35%, transparent);
+  --on-accent: #ffffff;
+}
+:root[data-look="thunderbird"][data-custom-accent] {
+  --unread: var(--accent);
+  --unread-line: var(--accent);
+  --new: var(--accent-text);
+}
+
+/* Window: workspaces down the side, one toolbar with a centered search. */
+[data-look="thunderbird"] .shell {
+  grid-template: 42px minmax(0, 1fr) / 46px minmax(0, 1fr);
+}
+[data-look="thunderbird"] :is(.topbar, .workspace) {
+  grid-column: 2;
+}
+.spaces-bar {
+  grid-area: 1 / 1 / -1 / 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 15px;
+  padding: 7px;
+  border-inline-end: 1px solid var(--line);
+  background:
+    linear-gradient(90deg, transparent, light-dark(#0000000d, #ffffff05)),
+    light-dark(#f7f7f8, #111113);
+}
+:root[data-custom-background] .spaces-bar {
+  background: color-mix(in srgb, light-dark(#f7f7f8, #111113) 76%, var(--custom-background));
+}
+.spaces {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+}
+.spaces-bar button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 3px;
+  color: var(--text);
+}
+.spaces-bar button svg {
+  width: 20px;
+  height: 20px;
+  fill: color-mix(in srgb, currentColor 20%, transparent);
+}
+.spaces-bar button span {
+  display: none;
+}
+.spaces-bar button:hover {
+  background: var(--hover);
+}
+.spaces-bar button.active {
+  background: var(--accent-strong);
+  color: var(--on-accent);
+}
+[data-look="thunderbird"] .topbar {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 460px) minmax(max-content, 1fr);
+  gap: 12px;
+  padding: 0 6px 0 12px;
+  --panel: light-dark(#f4f4f5, #1c1c1f);
+}
+:root[data-look="thunderbird"][data-custom-title-bar] .topbar {
+  --panel: var(--custom-title-bar);
+}
+:root[data-look="thunderbird"][data-custom-background]:not([data-custom-title-bar]) .topbar {
+  --panel: color-mix(in srgb, light-dark(#f4f4f5, #1c1c1f) 76%, var(--custom-background));
+}
+[data-look="thunderbird"] .brand {
+  gap: 8px;
+  font-size: calc(13px * var(--font-scale, 1));
+  font-weight: 600;
+  letter-spacing: 0;
+}
+[data-look="thunderbird"] .brand img {
+  width: 20px;
+  height: 20px;
+}
+[data-look="thunderbird"] .search {
+  width: 100%;
+  height: 28px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  background: var(--theme-panel);
+}
+:root[data-look="thunderbird"][data-custom-title-bar] .search {
+  background: var(--shell);
+}
+[data-look="thunderbird"] .search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+/* Shared controls */
+[data-look="thunderbird"] :is(.tool, .window-control, .primary, .compose-button, .quiet, kbd) {
+  border-radius: 3px;
+}
+:where([data-look="thunderbird"]) .tool:where(:not(.format-labelled)) {
+  width: 28px;
+  height: 28px;
+}
+[data-look="thunderbird"] .search .tool {
+  width: 22px;
+  height: 22px;
+}
+[data-look="thunderbird"] :is(.primary, .compose-button) {
+  min-height: 30px;
+  border: 1px solid color-mix(in srgb, var(--accent-strong) 85%, black);
+  font-weight: 400;
+}
+[data-look="thunderbird"] :is(.primary, .compose-button):hover:not(:disabled) {
+  filter: none;
+  background: color-mix(in srgb, var(--accent-strong) 80%, black);
+}
+[data-look="thunderbird"] .quiet {
+  border-color: var(--line-strong);
+  color: var(--text);
+  font-weight: 400;
+}
+[data-look="thunderbird"] :is(.modal, .popover, .context-menu, .organizer-list, .calendar-board, .agenda, .resource-sidebar) {
+  border-radius: 6px;
+}
+[data-look="thunderbird"] :is(.context-menu, .popover) button {
+  border-radius: 3px;
+}
+
+/* Folder pane */
+[data-look="thunderbird"] .workspace {
+  --sidebar-width: 220px;
+  --default-message-list-width: 370px;
+}
+[data-look="thunderbird"] .workspace.sidebar-folded {
+  --sidebar-width: 44px;
+}
+[data-look="thunderbird"] .sidebar {
+  padding: 0 3px 3px;
+}
+[data-look="thunderbird"] .sidebar-controls {
+  gap: 6px;
+  margin: 0;
+  padding: 6px;
+}
+[data-look="thunderbird"] .compose-button {
+  flex: 1;
+  gap: 6px;
+  margin: 0;
+  padding: 0 10px;
+  white-space: nowrap;
+}
+[data-look="thunderbird"] .compose-button svg {
+  width: 16px;
+  height: 16px;
+}
+[data-look="thunderbird"] .folder-list {
+  gap: 0;
+}
+[data-look="thunderbird"] .nav-caption {
+  display: none;
+}
+[data-look="thunderbird"] .account-selector {
+  flex: none;
+  color: var(--text);
+  font-weight: 700;
+}
+[data-look="thunderbird"] :is(.folder-list button, .account-pick, .sidebar-bottom button) {
+  min-height: 26px;
+  gap: 7px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  color: var(--text);
+  font-size: calc(13px * var(--font-scale, 1));
+}
+[data-look="thunderbird"] :is(.folder-list button, .sidebar-bottom button) {
+  font-weight: 400;
+}
+[data-look="thunderbird"] .workspace:not(.sidebar-folded) .folder-list button {
+  padding-inline-start: 22px;
+}
+[data-look="thunderbird"] :is(.folder-list button, .account-pick):hover:not(.selected) {
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+[data-look="thunderbird"] .folder-list button.selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+}
+[data-look="thunderbird"] .folder-list button svg {
+  width: 16px;
+  height: 16px;
+  color: var(--folder-color, light-dark(#eabd08, #fee78a));
+  fill: color-mix(in srgb, currentColor 20%, transparent);
+}
+[data-look="thunderbird"] .folder-list [data-folder="INBOX"] {
+  --folder-color: var(--accent);
+}
+[data-look="thunderbird"] .folder-list [data-folder="Starred"] {
+  --folder-color: light-dark(#ea580c, #fb923c);
+}
+[data-look="thunderbird"] .folder-list [data-folder="Drafts"] {
+  --folder-color: light-dark(#ae55f7, #ddb4fe);
+}
+[data-look="thunderbird"] .folder-list [data-folder="Sent"] {
+  --folder-color: light-dark(#1d783b, #c0f2cf);
+}
+[data-look="thunderbird"] .folder-list [data-folder="Outbox"] {
+  --folder-color: light-dark(#25a6a0, #a3ece3);
+}
+[data-look="thunderbird"] .folder-list [data-folder="Archive"] {
+  --folder-color: light-dark(#713f12, #fee78a);
+}
+[data-look="thunderbird"] .folder-list [data-folder="Spam"] {
+  --folder-color: light-dark(#b91c1c, #f05252);
+}
+[data-look="thunderbird"] .folder-list :is([data-folder="Trash"], .hidden-toggle) {
+  --folder-color: light-dark(#52525b, #e4e4e7);
+}
+[data-look="thunderbird"] .folder-list button small {
+  min-width: 18px;
+  padding: 0 6px;
+  background: #71717a;
+  color: #ffffff;
+  font-weight: 600;
+  line-height: 16px;
+}
+[data-look="thunderbird"] .folder-list button.has-new {
+  color: var(--new);
+}
+[data-look="thunderbird"] .folder-list button.has-new small {
+  background: var(--accent-strong);
+  color: var(--on-accent);
+}
+[data-look="thunderbird"] .sidebar-bottom button {
+  color: var(--muted);
+  font-size: calc(11px * var(--font-scale, 1));
+}
+[data-look="thunderbird"] .sidebar-bottom .connection {
+  margin-top: 3px;
+  padding-top: 3px;
+  border-top-color: var(--line);
+}
+[data-look="thunderbird"] .sidebar-folded .sidebar-controls {
+  flex-direction: column;
+  padding: 6px 0;
+}
+[data-look="thunderbird"] .sidebar-folded .compose-button {
+  flex: none;
+  width: 30px;
+  min-height: 30px;
+  padding: 0;
+}
+[data-look="thunderbird"] .sidebar-folded :is(.folder-list button, .account-pick) {
+  min-height: 30px;
+  padding: 0;
+}
+[data-look="thunderbird"] .sidebar-folded .folder-list button.has-new::after {
+  top: 3px;
+  right: 6px;
+}
+
+/* Message list */
+[data-look="thunderbird"] .list-head {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  padding: 7px 9px 2px;
+}
+[data-look="thunderbird"] .list-title {
+  min-width: 0;
+}
+[data-look="thunderbird"] .list-title h1 {
+  overflow: hidden;
+  font-size: calc(16px * var(--font-scale, 1));
+  font-weight: 600;
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-look="thunderbird"] .list-meta {
+  flex: 1;
+  margin: 0;
+  white-space: nowrap;
+}
+[data-look="thunderbird"] .mail-tabs {
+  padding: 0 9px;
+}
+[data-look="thunderbird"] .mail-tabs button {
+  padding: 5px 1px 7px;
+  font-weight: 400;
+}
+[data-look="thunderbird"] .message-sort {
+  margin-block: 0 3px;
+  min-height: 24px;
+  border-radius: 3px;
+}
+[data-look="thunderbird"] .mail-rows {
+  padding: 2px 3px;
+}
+[data-look="thunderbird"] .group-title {
+  padding: 7px 8px 4px;
+  color: var(--muted);
+}
+[data-look="thunderbird"] .mail-row::after {
+  inset: 3px auto 3px 0;
+  width: 3px;
+  opacity: 1;
+}
+[data-look="thunderbird"] .row-top strong {
+  font-weight: 600;
+}
+[data-look="thunderbird"] .unread :is(.row-top strong, .row-subject) {
+  font-weight: 700;
+}
+[data-look="thunderbird"] :is(.row-top time, .unread .row-top time) {
+  color: var(--muted);
+  font-size: calc(12px * var(--font-scale, 1));
+  font-weight: 400;
+}
+[data-look="thunderbird"] .row-subject {
+  font-size: calc(13px * var(--font-scale, 1));
+}
+[data-look="thunderbird"] .row-star.starred {
+  color: light-dark(#ea580c, #f97316);
+}
+[data-look="thunderbird"] [data-mail-layout="split"] .mail-row {
+  margin: 0;
+  padding: 2px 3px;
+  background: none;
+}
+[data-look="thunderbird"] [data-mail-layout="split"] .mail-open {
+  padding: 4px 7px 4px 25px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--panel);
+}
+[data-look="thunderbird"] [data-mail-layout="split"] .mail-open > .avatar,
+[data-look="thunderbird"] [data-mail-layout="split"] .row-preview {
+  display: none;
+}
+[data-look="thunderbird"] [data-mail-layout="split"] .mail-summary {
+  gap: 3px;
+  line-height: 1.5;
+}
+[data-look="thunderbird"] [data-mail-layout="split"] .unread .mail-open {
+  background: var(--raised);
+  box-shadow: 0 1px 2px light-dark(#0000001f, #00000066);
+}
+[data-look="thunderbird"] [data-mail-layout="split"] .unread .mail-open::before {
+  top: 13px;
+  left: 12px;
+  width: 9px;
+  height: 9px;
+  border: 1px solid var(--unread-line);
+  background: var(--unread);
+}
+[data-look="thunderbird"] [data-mail-layout="split"] .mail-row:hover .mail-open {
+  border-color: color-mix(in srgb, var(--accent) 70%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--panel));
+}
+[data-look="thunderbird"] [data-mail-layout="split"] .mail-row:is(.current, .picked) .mail-open {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 17%, var(--panel));
+}
+[data-look="thunderbird"] [data-mail-layout="split"] .row-star {
+  top: 29px;
+  right: 9px;
+}
+[data-look="thunderbird"] [data-mail-layout="split"] .row-pick {
+  inset: 11px auto auto 10px;
+  width: 14px;
+  height: 14px;
+}
+[data-look="thunderbird"] [data-mail-layout="split"] :is(.mail-row:hover, .picking .mail-row, .mail-row:has(.row-pick:focus-visible)) .mail-open::before {
+  visibility: hidden;
+}
+[data-look="thunderbird"] [data-mail-layout="wide"] .workspace > :is(.message-list, .reader) {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+[data-look="thunderbird"] [data-mail-layout="wide"] .mail-open {
+  min-height: 30px;
+  padding-block: 3px;
+}
+[data-look="thunderbird"] [data-mail-layout="wide"] .mail-open::before {
+  background: var(--unread);
+}
+[data-look="thunderbird"] .desk-commands {
+  min-height: 42px;
+  padding: 5px 9px;
+}
+[data-look="thunderbird"] .list-footer {
+  min-height: 30px;
+  padding: 0 6px 0 9px;
+}
+
+/* Message pane: a fixed header with captioned buttons beside the sender. */
+[data-look="thunderbird"] .reader-toolbar {
+  display: none;
+}
+[data-look="thunderbird"] [data-mail-layout="wide"] .reader-toolbar {
+  display: flex;
+  min-height: 36px;
+  padding: 0 6px;
+}
+[data-look="thunderbird"] .letter {
+  container: letter / inline-size;
+  padding: 0 0 20px;
+}
+[data-look="thunderbird"] .letter > :not(.letter-head) {
+  margin-inline: 14px;
+}
+[data-look="thunderbird"] .letter > .letter-html {
+  width: calc(100% - 28px);
+}
+[data-look="thunderbird"] .letter-head {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 6px 9px;
+  margin-bottom: 14px;
+  padding: 9px;
+  border-bottom: 1px solid var(--line);
+  background: var(--reader);
+}
+[data-look="thunderbird"] .sender {
+  display: contents;
+}
+[data-look="thunderbird"] .sender .avatar {
+  grid-area: 1 / 1 / 3 / 2;
+  width: 40px !important;
+  height: 40px !important;
+}
+[data-look="thunderbird"] .sender > div {
+  grid-area: 1 / 2 / 3 / 3;
+  align-content: start;
+  gap: 2px;
+}
+[data-look="thunderbird"] .sender > time {
+  grid-area: 2 / 3;
+  margin: 0;
+  font-size: calc(12px * var(--font-scale, 1));
+}
+[data-look="thunderbird"] :is(.message-recipients, .message-address) {
+  font-size: calc(12px * var(--font-scale, 1));
+}
+[data-look="thunderbird"] .message-recipients {
+  max-height: 7em;
+  overflow: auto;
+}
+[data-look="thunderbird"] .message-recipients dt {
+  font-weight: 400;
+  opacity: 0.8;
+}
+[data-look="thunderbird"] .letter h2 {
+  grid-area: 3 / 1 / 4 / 4;
+  margin: 0;
+  font-size: calc(15px * var(--font-scale, 1));
+  font-weight: 700;
+  letter-spacing: 0;
+}
+[data-look="thunderbird"] .letter-head .reader-actions {
+  grid-area: 1 / 3;
+  justify-content: flex-end;
+  gap: 3px;
+}
+[data-look="thunderbird"] .letter-head .toolbar-rule {
+  display: none;
+}
+[data-look="thunderbird"] .letter-head .tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: auto;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 4px;
+  border: 1px solid color-mix(in srgb, var(--text) 30%, transparent);
+  color: var(--text);
+  font-size: calc(12px * var(--font-scale, 1));
+  font-weight: 400;
+}
+[data-look="thunderbird"] .letter-head .tool svg {
+  width: 16px;
+  height: 16px;
+}
+[data-look="thunderbird"] .letter-head .tool.on {
+  color: var(--yellow);
+}
+@container letter (min-width: 820px) {
+  [data-look="thunderbird"] .letter-head .tool-text {
+    display: inline;
+  }
+  [data-look="thunderbird"] .letter-head .tool {
+    padding-inline: 6px;
+  }
+}
+@container letter (max-width: 480px) {
+  [data-look="thunderbird"] .letter-head .reader-actions {
+    grid-area: 4 / 1 / 5 / 4;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+  [data-look="thunderbird"] .sender > time {
+    grid-row: 1;
+  }
+}
+
+@media (max-width: 1200px) {
+  [data-look="thunderbird"] .workspace {
+    --sidebar-width: 190px;
+    --default-message-list-width: 310px;
+  }
+}
+@media (max-width: 940px) {
+  [data-look="thunderbird"] .workspace {
+    --sidebar-width: 44px;
+  }
+  [data-look="thunderbird"] .topbar {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  [data-look="thunderbird"] .brand span {
+    display: none;
+  }
+}
+@media (max-width: 720px) {
+  [data-look="thunderbird"] .shell {
+    grid-template: 42px minmax(0, 1fr) 44px / minmax(0, 1fr);
+  }
+  [data-look="thunderbird"] :is(.topbar, .workspace) {
+    grid-column: 1;
+  }
+  .spaces-bar {
+    grid-area: 3 / 1;
+    flex-direction: row;
+    border-inline-end: 0;
+    border-top: 1px solid var(--line);
+  }
+  .spaces {
+    flex-direction: row;
+  }
+  [data-look="thunderbird"] .workspace,
+  [data-look="thunderbird"] .workspace.sidebar-folded {
+    --sidebar-width: 44px;
+  }
+  [data-look="thunderbird"] .reader-toolbar {
+    display: flex;
+    min-height: 36px;
+    padding: 0 6px;
+  }
+}

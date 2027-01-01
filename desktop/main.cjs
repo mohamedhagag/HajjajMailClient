@@ -13,6 +13,7 @@ const {
   shell,
   clipboard,
   powerMonitor,
+  net,
 } = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs/promises");
@@ -22,8 +23,9 @@ const googleOrganizer = require("./google-organizer.cjs");
 const { davUrl, discoveryRecords } = require("./dav-discovery.cjs");
 const { readRegistration } = require("./oauth-registration.cjs");
 const { brokerUrl, createBroker, readBroker } = require("./gmail-broker.cjs");
+const { createCalendarLinks } = require("./calendar-link.cjs");
 const { createStartup } = require("./startup.cjs");
-const { createInboxWatchers } = require("./imap-idle.cjs");
+const { createMailWatchers } = require("./mail-watchers.cjs");
 const { createEngines } = require("./engine.cjs");
 const { createLoginGuard } = require("./login-guard.cjs");
 const { menuTemplate } = require("./menu.cjs");
@@ -80,7 +82,7 @@ const updates = createUpdater({
   },
   open: (url) => shell.openExternal(url),
 });
-const pendingMailtoLinks = [];
+const pendingLinks = [];
 const operations = new Set([
   "folders",
   "cache",
@@ -123,10 +125,14 @@ const executable = () =>
   );
 const publicAccounts = () => accounts.map(({ secret, ...account }) => account);
 const engines = createEngines({ executable, database });
+const calendarLinks = createCalendarLinks({
+  directory: () => path.join(app.getPath("userData"), "calendars"),
+  fetch: (address, options) => net.fetch(address, options),
+});
 const mailMarker = createMailMarker();
 const loginGuard = createLoginGuard();
 const longOperations = new Set(["empty", "delete", "mark_all_read", "move"]);
-const inboxWatchers = createInboxWatchers({
+const mailWatchers = createMailWatchers({
   executable,
   authenticate: (account) =>
     schedule(account.id, async () => {
@@ -137,9 +143,9 @@ const inboxWatchers = createInboxWatchers({
       return { account: config, password: await credential(active) };
     }),
   onRejected: rejectSignIn,
-  onChange: (accountId) => {
+  onChange: (accountId, folder) => {
     if (window && !window.isDestroyed() && !quitting) {
-      window.webContents.send("app-action", { type: "inbox-changed", accountId });
+      window.webContents.send("app-action", { type: "mail-changed", accountId, folder });
     }
   },
 });
@@ -151,7 +157,7 @@ function writeAccounts(change) {
     await fs.writeFile(file + ".tmp", JSON.stringify(next), { mode: 0o600 });
     await fs.rename(file + ".tmp", file);
     accounts = next;
-    if (!quitting) inboxWatchers.reconcile(accounts);
+    if (!quitting) mailWatchers.reconcile(accounts);
     return publicAccounts();
   });
   accountWrites = operation.catch(() => {});
@@ -583,7 +589,7 @@ function installHandlers() {
   handle("update-check", updates.check);
   handle("update-install", updates.install);
   handle("accounts", publicAccounts);
-  handle("take-mailto-links", () => pendingMailtoLinks.splice(0));
+  handle("take-links", () => pendingLinks.splice(0));
   handle("copy-message-text", (value) => {
     if (typeof value !== "string") throw new Error("Invalid clipboard text.");
     clipboard.writeText(value);
@@ -624,6 +630,13 @@ function installHandlers() {
     }
     return shell.openExternal(url.href);
   });
+  handle("watch-folders", (id, folders) => {
+    if (accounts.some((account) => account.id === id)) mailWatchers.setFolders(id, folders);
+  });
+  handle("calendar-link-open", calendarLinks.open);
+  handle("calendar-link-refresh", calendarLinks.refresh);
+  handle("calendar-link-saved", calendarLinks.saved);
+  handle("calendar-link-remove", calendarLinks.remove);
   handle("account-save", async (account, password, findDav) => {
     if (!account.id || !account.username || !account.email)
       throw new Error("Enter an email and username.");
@@ -853,7 +866,8 @@ function installHandlers() {
       return run({ command, account: { id }, folder: data.folder });
     if (command === "cache_inline_images")
       return run({ command, account: { id }, folder: data.folder, uid: data.uid, messageId: data.messageId });
-    return schedule(id, async () => {
+    // Calendars and contacts use other servers, so a slow one should not hold up mail.
+    return schedule(command.startsWith("dav_") ? `${id}:dav` : id, async () => {
       const active = accounts.find((item) => item.id === id);
       if (!active) throw new Error("That account is no longer connected.");
       if (active.provider && command.startsWith("dav_"))
@@ -942,22 +956,31 @@ function installHandlers() {
   });
 }
 
-const mailtoLinks = (args) => args.filter((arg) => /^mailto:/i.test(arg));
-const launchLinks = mailtoLinks(process.argv);
-if (!app.requestSingleInstanceLock({ mailtoLinks: launchLinks })) app.quit();
+const appLinks = (args) => args.filter((arg) => /^(?:mailto|webcals?):/i.test(arg));
+function receiveLinks(links) {
+  pendingLinks.push(...links);
+  if (!links.length || !window || quitting) return;
+  reveal();
+  window.webContents.send("app-action", "links-pending");
+}
+const launchLinks = appLinks(process.argv);
+if (!app.requestSingleInstanceLock({ appLinks: launchLinks })) app.quit();
 else {
-  pendingMailtoLinks.push(...launchLinks);
+  pendingLinks.push(...launchLinks);
+  // macOS reports links with an event instead of an argument.
+  app.on("open-url", (event, link) => {
+    event.preventDefault();
+    receiveLinks(appLinks([link]));
+  });
   app.on("second-instance", (_, args, _directory, data) => {
-    const links = mailtoLinks(Array.isArray(data?.mailtoLinks) ? data.mailtoLinks : args);
-    pendingMailtoLinks.push(...links);
-    if (!window || quitting) return;
-    if (links.length || !args.includes("--start-in-tray")) reveal();
-    if (links.length) window.webContents.send("app-action", "mailto-pending");
+    const links = appLinks(Array.isArray(data?.appLinks) ? data.appLinks : args);
+    if (!links.length && !args.includes("--start-in-tray") && window && !quitting) reveal();
+    receiveLinks(links);
   });
   app.on("before-quit", () => {
     quitting = true;
     updates.discard();
-    inboxWatchers.stop();
+    mailWatchers.stop();
     engines.stop();
   });
   app.on("activate", () => {
@@ -990,13 +1013,13 @@ else {
         },
       );
       createWindow(
-        !pendingMailtoLinks.length && startup.shouldHide(process.argv),
+        !pendingLinks.length && startup.shouldHide(process.argv),
         savedWindow,
       );
-      inboxWatchers.reconcile(accounts);
+      mailWatchers.reconcile(accounts);
       powerMonitor.on("resume", () => {
         engines.refresh();
-        inboxWatchers.refresh();
+        mailWatchers.refresh();
         // Give the network a moment to reconnect.
         setTimeout(() => void updates.checkIfDue(), 15_000).unref();
       });

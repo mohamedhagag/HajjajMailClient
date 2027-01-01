@@ -4,7 +4,7 @@ use async_imap::{
     Authenticator, Client, Session,
     extensions::idle::IdleResponse,
     imap_proto::{AttributeValue, MailboxDatum, MessageSection, Response, SectionPath, Status},
-    types::Mailbox as Selected,
+    types::{Mailbox as Selected, UnsolicitedResponse},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use lettre::{
@@ -18,9 +18,10 @@ use lettre::{
 };
 use mail_parser::{AddressList, MessageParser, PartKind};
 use serde_json::{Value, json};
+use socket2::{SockRef, TcpKeepalive};
 use std::{
     borrow::Cow,
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     fmt,
     future::Future,
     pin::Pin,
@@ -39,6 +40,8 @@ type Stream = Pin<Box<TimeoutStream<Box<dyn Transport>>>>;
 pub type Connection = Session<Stream>;
 
 const NETWORK_TIMEOUT: Duration = Duration::from_secs(15);
+/// Restarting IDLE proves that the server still answers, which keepalives alone cannot.
+const IDLE_RENEWAL: Duration = Duration::from_secs(9 * 60);
 
 /// The server refused the account's credentials, so retrying them soon is pointless.
 #[derive(Debug)]
@@ -183,6 +186,14 @@ async fn connect(host: &str, port: u16) -> Result<TcpStream> {
         if let Ok(Ok(stream)) =
             tokio::time::timeout(Duration::from_secs(8), TcpStream::connect(address)).await
         {
+            // Routers forget quiet connections without closing them. Probes keep them known,
+            // and report a dead one within about two minutes. Mail still works without them.
+            let _ = SockRef::from(&stream).set_tcp_keepalive(
+                &TcpKeepalive::new()
+                    .with_time(Duration::from_secs(60))
+                    .with_interval(Duration::from_secs(15))
+                    .with_retries(4),
+            );
             return Ok(stream);
         }
     }
@@ -250,9 +261,16 @@ async fn sign_in(client: Client<Stream>, account: &Value, password: &str) -> Res
     .map_err(|(error, _)| sign_in_error(error))
 }
 
-pub async fn watch_inbox(
+/// Asks the server to announce mail in every folder on one connection (RFC 5465).
+const ALL_FOLDERS: &str = "NOTIFY SET (selected (MessageNew MessageExpunge FlagChange)) \
+    (personal (MessageNew MessageExpunge))";
+
+/// Reports changes in `folder`. While watching the inbox, servers that support it
+/// also report the other folders, each as `changed` followed by its name in JSON.
+pub async fn watch(
     account: &Value,
     password: &str,
+    folder: &str,
     mut event: impl FnMut(&str) -> Result<()>,
 ) -> Result<()> {
     let mut connection = session(account, password).await?;
@@ -260,23 +278,83 @@ pub async fn watch_inbox(
         event("unsupported")?;
         return Ok(());
     }
-    connection.examine("INBOX").await?;
+    let notify = folder == "INBOX" && supports(&mut connection, "NOTIFY").await?;
+    connection.examine(folder).await?;
+    let everywhere = notify && notify_everywhere(&mut connection).await?;
+    if everywhere {
+        event("all-folders")?;
+    }
+    listen(connection, IDLE_RENEWAL, everywhere, event).await
+}
+
+/// Returns false when the server refuses, for example because there are too many folders.
+async fn notify_everywhere(connection: &mut Connection) -> Result<bool> {
+    use async_imap::error::Error;
+    match connection.run_command_and_check_ok(ALL_FOLDERS).await {
+        Ok(()) => Ok(true),
+        Err(Error::No(_) | Error::Bad(_)) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn change_in(folder: &str) -> String {
+    if folder.eq_ignore_ascii_case("INBOX") {
+        "changed".into()
+    } else {
+        // Dovecot sends these names as plain UTF-8, unlike the names in its folder list.
+        format!("changed {}", json!(folder::encode(folder)))
+    }
+}
+
+/// Reports changes until the connection fails.
+async fn listen(
+    mut connection: Connection,
+    renewal: Duration,
+    everywhere: bool,
+    mut event: impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    // Mail can also be announced while IDLE starts or stops, outside the wait below.
+    let announced = connection.unsolicited_responses.clone();
     loop {
         let mut idle = connection.idle();
         idle.init().await?;
         // IDLE is silent until something happens, so the wait below sets the limit.
         idle.as_mut().as_mut().set_read_timeout_pinned(None);
         event("listening")?;
-        let response = idle
-            .wait_with_timeout(Duration::from_secs(27 * 60))
-            .0
-            .await?;
+        let mut missed = BTreeSet::new();
+        while let Ok(response) = announced.try_recv() {
+            match response {
+                UnsolicitedResponse::Exists(_) => missed.insert(change_in("INBOX")),
+                UnsolicitedResponse::Status { mailbox, .. } => missed.insert(change_in(&mailbox)),
+                _ => false,
+            };
+        }
+        for change in missed {
+            event(&change)?;
+        }
+        // The library's own limit restarts with every keepalive from the server.
+        let waited = {
+            let (wait, _interrupt) = idle.wait();
+            tokio::time::timeout(renewal, wait).await
+        };
+        let mut renew = false;
+        match waited.unwrap_or(Ok(IdleResponse::Timeout))? {
+            IdleResponse::NewData(data) => match data.parsed() {
+                Response::MailboxData(MailboxDatum::Status { mailbox, .. }) => {
+                    event(&change_in(mailbox))?
+                }
+                _ => event("changed")?,
+            },
+            IdleResponse::ManualInterrupt => bail!("The IMAP server closed the connection"),
+            IdleResponse::Timeout => renew = true,
+        }
         idle.as_mut()
             .as_mut()
             .set_read_timeout_pinned(Some(NETWORK_TIMEOUT));
         connection = idle.done().await?;
-        if matches!(response, IdleResponse::NewData(_)) {
-            event("changed")?;
+        // A server may stop announcing folders when it is overloaded, so ask again.
+        if everywhere && renew {
+            notify_everywhere(&mut connection).await?;
         }
     }
 }
@@ -1319,5 +1397,83 @@ mod tests {
         let (keys, found) = text_search("فاتورة");
         assert_eq!(keys[0], "UID SEARCH CHARSET UTF-8 OR OR OR SUBJECT ");
         assert_eq!(found.unwrap().len(), 2);
+    }
+
+    /// Watches a scripted folder that answers each IDLE with the next entry of `script`.
+    fn events_from(script: Vec<&'static str>, renewal: Duration) -> Vec<String> {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        block_on(async {
+            let (near, far) = tokio::io::duplex(4096);
+            let server = async move {
+                let mut far = BufReader::new(far);
+                far.write_all(b"* OK ready\r\n").await?;
+                let mut script = script.into_iter();
+                let mut idle = String::new();
+                let mut line = String::new();
+                while far.read_line(&mut line).await? > 0 {
+                    let tag = line.split(' ').next().unwrap_or_default();
+                    if line.trim_end().ends_with("IDLE") {
+                        idle = tag.to_owned();
+                        let Some(answer) = script.next() else { break };
+                        far.write_all(answer.as_bytes()).await?;
+                    } else {
+                        let tag = if line.starts_with("DONE") { &idle } else { tag };
+                        far.write_all(format!("{tag} OK done\r\n").as_bytes())
+                            .await?;
+                    }
+                    line.clear();
+                }
+                Ok::<_, anyhow::Error>(())
+            };
+            let mut events = Vec::new();
+            let client = async {
+                let mut client = Client::new(with_timeouts(near));
+                greeting(&mut client).await?;
+                let connection = sign_in(client, &json!({ "username": "u" }), "p").await?;
+                listen(connection, renewal, false, |event| {
+                    events.push(event.to_owned());
+                    Ok(())
+                })
+                .await
+            };
+            let (served, ended) = tokio::join!(server, client);
+            served?;
+            assert!(ended.is_err(), "a closed connection has to be reported");
+            Ok(events)
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn idle_reports_mail_whenever_it_is_announced() {
+        let hour = Duration::from_secs(3600);
+        assert_eq!(
+            events_from(vec!["+ idling\r\n* 4 EXISTS\r\n"], hour),
+            ["listening", "changed"]
+        );
+        // Announced just before the server confirms IDLE.
+        assert_eq!(
+            events_from(vec!["* 4 EXISTS\r\n+ idling\r\n* 5 EXISTS\r\n"], hour),
+            ["listening", "changed", "changed"]
+        );
+    }
+
+    #[test]
+    fn other_folders_are_reported_by_name() {
+        let script = "* STATUS Lists (MESSAGES 1)\r\n* STATUS Lists (MESSAGES 2)\r\n\
+            + idling\r\n* STATUS \"Café a\" (MESSAGES 3 UIDNEXT 4)\r\n";
+        assert_eq!(
+            events_from(vec![script], Duration::from_secs(3600)),
+            ["listening", "changed \"Lists\"", "changed \"Caf&AOk- a\""]
+        );
+    }
+
+    #[test]
+    fn idle_restarts_on_time_without_reporting_mail() {
+        let quiet = "+ idling\r\n* OK Still here\r\n";
+        assert_eq!(
+            events_from(vec![quiet, quiet], Duration::from_millis(50)),
+            ["listening", "listening"]
+        );
     }
 }

@@ -19,7 +19,8 @@ import {
 import { version } from "../package.json";
 import { ColorPicker } from "./color-picker";
 import { FontSizeSelect, interfaceFontSizes } from "./composer-font-size";
-import { Avatar, Modal, type Theme } from "./components";
+import { surfaceColor } from "./surface-color";
+import { Avatar, Modal, type Look, type Theme } from "./components";
 import gmailLogo from "./provider-logos/gmail.png";
 import yahooLogo from "./provider-logos/yahoo.png";
 import zohoLogo from "./provider-logos/zoho.png";
@@ -126,6 +127,10 @@ type SettingsProps = {
   setAccentColor: (color: string) => void;
   backgroundColor: string;
   setBackgroundColor: (color: string) => void;
+  titleBarColor: string;
+  setTitleBarColor: (color: string) => void;
+  look: Look;
+  setLook: (look: Look) => void;
   notifications: boolean;
   setNotifications: (enabled: boolean) => void;
   loadRemoteImages: boolean;
@@ -208,6 +213,29 @@ export function SettingsDialog(props: SettingsProps) {
                 ))}
               </div>
               <fieldset className="mail-layout-choices">
+                <legend>Style</legend>
+                <div>
+                  {([
+                    { id: "hajjaj", label: "Hajjaj Mail", detail: "Rounded and roomy, with workspaces along the top" },
+                    { id: "thunderbird", label: "Thunderbird", detail: "Compact cards, with workspaces down the side" },
+                  ] as const).map(({ id, label, detail }) => (
+                    <label key={id} className="mail-layout-choice">
+                      <input
+                        type="radio"
+                        name="look"
+                        checked={props.look === id}
+                        onChange={() => props.setLook(id)}
+                      />
+                      <span className={`mail-layout-preview look-preview-${id}`} aria-hidden="true">
+                        <span /><span /><span />
+                      </span>
+                      <strong>{label}</strong>
+                      <small>{detail}</small>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              <fieldset className="mail-layout-choices">
                 <legend>Mail layout</legend>
                 <div>
                   {([
@@ -279,12 +307,33 @@ export function SettingsDialog(props: SettingsProps) {
                     id="app-background-color"
                     label="Choose background color"
                     value={
-                      props.backgroundColor ||
-                      getComputedStyle(document.documentElement)
-                        .getPropertyValue("--theme-shell")
-                        .trim()
+                      props.backgroundColor || surfaceColor(".sidebar")
                     }
                     onChange={props.setBackgroundColor}
+                    showLabel
+                  />
+                </div>
+              </div>
+              <div className="setting-row">
+                <label htmlFor="title-bar-color">
+                  <strong>Title bar color</strong>
+                  <small>Color the bar at the top of Hajjaj Mail. Text and icons adjust to stay readable.</small>
+                </label>
+                <div className="background-color-actions">
+                  {props.titleBarColor && (
+                    <button
+                      type="button"
+                      className="quiet"
+                      onClick={() => props.setTitleBarColor("")}
+                    >
+                      Reset title bar
+                    </button>
+                  )}
+                  <ColorPicker
+                    id="title-bar-color"
+                    label="Choose title bar color"
+                    value={props.titleBarColor || surfaceColor(".topbar")}
+                    onChange={props.setTitleBarColor}
                     showLabel
                   />
                 </div>

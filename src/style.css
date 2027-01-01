@@ -467,10 +467,19 @@ kbd {
   background: var(--hover);
   color: var(--text);
 }
+.folder-list button svg {
+  color: var(--accent);
+}
+.folder-list button:hover {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
 .folder-list button.selected,
 .account-pick.picked {
-  background: var(--tint);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
   color: var(--text);
+}
+.folder-list button.selected small {
+  color: var(--accent-text);
 }
 .folder-list button span,
 .account-pick span:last-child,
@@ -494,9 +503,6 @@ kbd {
   position: relative;
   color: var(--text);
   font-weight: 700;
-}
-.folder-list button.has-new svg {
-  color: var(--accent);
 }
 .folder-list button.has-new small {
   background: var(--accent-strong);
@@ -660,10 +666,14 @@ h1 {
   border-radius: 8px;
 }
 .mail-row.current {
-  background: var(--tint);
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel));
 }
 .mail-row:hover:not(.current) {
-  background: var(--hover);
+  background: color-mix(in srgb, var(--accent) 7%, var(--panel));
+}
+.unread .row-top time {
+  color: var(--accent-text);
+  font-weight: 600;
 }
 .mail-open {
   display: flex;
@@ -2800,6 +2810,39 @@ input[type="checkbox"] {
   flex: none;
   margin: 2px 0 0;
 }
+.calendar-link-add {
+  margin-top: 6px;
+  font-size: calc(12px * var(--font-scale, 1));
+}
+.calendar-link {
+  padding: 20px;
+}
+.calendar-link .settings-description {
+  margin: 0;
+}
+.calendar-link-events ul {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+.calendar-link-events p {
+  margin: 0;
+}
+.calendar-link-events li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.calendar-link-events strong {
+  font-weight: 550;
+}
+.calendar-link-events small {
+  flex: none;
+  color: var(--muted);
+}
 .resource-empty {
   margin: 5px 0 3px;
 }
@@ -3137,4 +3180,36 @@ input[type="checkbox"] {
   color: var(--text);
   font-weight: 550;
   overflow-wrap: anywhere;
+}
+
+.tool-text {
+  display: none;
+}
+:root[data-custom-title-bar] .topbar {
+  color-scheme: light;
+  --panel: var(--custom-title-bar);
+  --text: light-dark(#18181b, #ffffff);
+  --muted: var(--text);
+  --soft: var(--text);
+  --accent: var(--text);
+  --shell: color-mix(in srgb, var(--text) 10%, var(--custom-title-bar));
+  --hover: color-mix(in srgb, var(--text) 11%, var(--custom-title-bar));
+  --tint: color-mix(in srgb, var(--text) 18%, var(--custom-title-bar));
+  --line: color-mix(in srgb, var(--text) 16%, var(--custom-title-bar));
+  --line-strong: color-mix(in srgb, var(--text) 34%, var(--custom-title-bar));
+  color: var(--text);
+}
+:root[data-custom-title-bar="dark"] .topbar {
+  color-scheme: dark;
+}
+.look-preview-thunderbird {
+  grid-template-columns: 7% 21% 30% minmax(0, 1fr);
+}
+.look-preview-thunderbird::before {
+  content: "";
+  border-radius: 2px;
+  background: var(--accent-line);
+}
+.look-preview-thunderbird span:nth-child(2) {
+  background: repeating-linear-gradient(var(--hover) 0 6px, var(--line-strong) 6px 7px);
 }
